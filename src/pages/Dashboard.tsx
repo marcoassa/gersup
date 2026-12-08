@@ -3,14 +3,15 @@ import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Banknote, CheckCircle, FileText, Package, Clock } from 'lucide-react'
 import { useQuery } from '@/hooks/useQuery'
 import { useNotasCreditoStore } from '@/hooks/useNotasCreditoStore'
-import { getPregoes, getEstoque, getFornecimentos, getProdutos } from '@/lib/api'
+import { getPedidosCompra, getPregoes, getEstoque, getFornecimentos, getProdutos } from '@/lib/api'
 import {
   enrichPregao, formatCurrency, formatDate, formatPercent, safeNum,
   agruparPorAno, mediaPonderada, safeDivide, calcCobertura, calcCriticidade,
   isConsumoRecorrente, cn,
 } from '@/lib/utils'
 import { LoadingSpinner, ErrorCard } from '@/components/ui/States'
-import type { PregaoCard, CriticidadeCompra, Produto, Estoque, Fornecimento } from '@/types'
+import { getEmpenhosSped } from '@/lib/empenhosSped'
+import type { PedidoCompra, PregaoCard, CriticidadeCompra, Produto, Estoque, Fornecimento } from '@/types'
 
 const STATUS_LABEL: Record<string, string> = { ATIVO: 'Ativo', A_VENCER: 'A Vencer', VENCIDO: 'Vencido' }
 const STATUS_CLASS: Record<string, string> = { ATIVO: 'badge-ativo', A_VENCER: 'badge-avencer', VENCIDO: 'badge-vencido' }
@@ -135,6 +136,77 @@ function AlertPanel({
   )
 }
 
+function resumirEntregas(pedidos: PedidoCompra[], hoje: string) {
+  const totais = { feitos: 0, entregues: 0, noPrazo: 0, vencidos: 0, aConferir: 0, parciais: 0 }
+  for (const pedido of pedidos) {
+    if (pedido.status !== 'FINALIZADO' && pedido.status !== 'ENTREGUE') continue
+    totais.feitos++
+    if (pedido.status === 'ENTREGUE') {
+      totais.entregues++
+      continue
+    }
+
+    const situacoes = (pedido.itens ?? []).flatMap(item => {
+      if (item.entregue_em) return ['entregue']
+      const empenhos = getEmpenhosSped(item)
+      if (!empenhos.length) return ['conferir']
+      return empenhos.map(empenho => {
+        const controle = empenho.recebimento_controle
+        if (!controle || controle.validacao_vinculo_pendente) return 'conferir'
+        if (controle.status === 'recebimento_pendente') return 'entregue'
+        if (controle.status !== 'sem_registro' || !/^\d{4}-\d{2}-\d{2}$/.test(controle.prazo_entrega)) return 'conferir'
+        return controle.prazo_entrega < hoje ? 'vencido' : 'noPrazo'
+      })
+    })
+    const pendencias = situacoes.filter(s => s !== 'entregue')
+    if (situacoes.length && !pendencias.length) {
+      totais.entregues++
+    } else {
+      if (situacoes.includes('entregue')) totais.parciais++
+      if (pendencias.includes('vencido')) totais.vencidos++
+      else if (!pendencias.length || pendencias.includes('conferir')) totais.aConferir++
+      else totais.noPrazo++
+    }
+  }
+  return totais
+}
+
+function PainelEntregas() {
+  const { data, loading, error, refetch } = useQuery(getPedidosCompra)
+  const hoje = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date())
+  const t = useMemo(() => resumirEntregas(data ?? [], hoje), [data, hoje])
+  const indicadores = [
+    ['Pedidos feitos', t.feitos, 'text-surface-50'],
+    ['Entregues', t.entregues, 'text-emerald-400'],
+    ['Em aberto no prazo', t.noPrazo, 'text-primary-400'],
+    ['Em aberto vencidos', t.vencidos, 'text-red-400'],
+    ['A conferir', t.aConferir, 'text-amber-400'],
+  ] as const
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-sm font-semibold text-surface-200">Entregas de pedidos</h2>
+      {loading ? <LoadingSpinner text="Carregando entregas..." /> : error ? <ErrorCard message={error} onRetry={refetch} /> : (
+        <>
+          <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+            {indicadores.map(([label, valor, cor]) => (
+              <div key={label} className="stat-card">
+                <dt className="stat-label">{label}</dt>
+                <dd className={cn('stat-value', cor)}>{valor}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-xs text-surface-400">
+            Todos os períodos · {t.parciais} com entrega parcial entre os pedidos em aberto.
+            {' '}Um item pendente com prazo vencido já classifica o pedido como vencido.
+            {' '}A conferir inclui pedidos com prazo ou recebimento indefinido.
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
+
 export default function Dashboard() {
   const navigate = useNavigate()
 
@@ -204,6 +276,8 @@ export default function Dashboard() {
           <span className="stat-sub">iniciar novo processo</span>
         </div>
       </div>
+
+      <PainelEntregas />
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* Cards de pregões vigentes */}

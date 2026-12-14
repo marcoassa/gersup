@@ -1,3 +1,4 @@
+import { saldosCsv, correspondeSaldo, type Saldo } from '../src/lib/estoqueDemandas'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ESTADOS, vigenciaEfetiva, buscaDemanda, camposEditaveis, safeLink, validarAtendimento, validarDemanda } from '../src/lib/demandasModel'
@@ -20,7 +21,10 @@ test('confirmação de entrega e encerramento exigem evidência', () => {
  assert.match(validarDemanda({ ...demanda, entrega: 'ENTREGUE' })!, /evidência/)
  assert.match(validarDemanda({ ...demanda, entrega: 'NAO_ENTREGUE' })!, /evidência/)
  assert.match(validarDemanda({ ...demanda, estado_demanda: 'ATENDIDA' })!, /evidência/)
- assert.match(validarDemanda({ ...demanda, revisao: 'VALIDADA', pendencias: 'CM divergente' })!, /pendências/)
+ const edicao = { ...demanda, revisao: 'VALIDADA' as const, pendencias: 'CM divergente' }
+ assert.equal(validarDemanda(edicao),null)
+ assert.equal(camposEditaveis(edicao).revisao,'PENDENTE')
+ assert.equal(camposEditaveis(edicao).pendencias, 'CM divergente')
 })
 const a: AtendimentoInput = { demanda_id: 'example', tipo: 'COMPRA', item_pedido_id: 'item', estoque_id: null, quantidade_prevista: 10, quantidade_recebida: 0, quantidade_destinada: 0, unidade: 'un', data_recebimento: null, evidencia: '', observacoes: '', ativo: true }
 test('atendimento parcial valida origem, quantidades e evidências', () => {
@@ -51,3 +55,24 @@ test('seis situações e vigência expirada deixam de indicar pregão disponíve
  assert.equal(camposEditaveis({ ...demanda, quantidade_atual: '2 kits' }).quantidade_atual, '2 kits')
 })
 
+
+test('saldos por referência respeitam variante, ambiente, reserva e unidade', () => {
+ const linha = { BS_LOCAL:'CAVEX', CD_COMPONENTE_FK:'12', MPN_FAMILIA:'10', MPN:'DHS211-311.14', PN:'DHS211-311.14', UQ_FK:'MR', QTD_LIB:'1,5', QTD_RSV:'2' }
+ const d = {...demanda, pn:'DHS 211-311.14'}
+ const [saldo, outro] = saldosCsv([linha,linha,{...linha, UQ_FK:'RO'}, {...linha, BS_LOCAL:'OUTRO'}], [d,{...d,id:'2',pn:'DHS211-311.44'}], '2026-12-14')
+ assert.equal(saldo.itens.length,2)
+ assert.equal(saldo.itens[0].estoque_lib,3)
+ assert.equal(saldo.itens[0].estoque_res,4)
+ assert.equal(saldo.itens[0].estoque_total,7)
+ assert.equal(outro.itens.length,0)
+ assert.equal(d.estado_demanda,'ABERTA')
+})
+test('sem consulta não vira saldo zerado e situação incerta tem filtro próprio', () => {
+ const saldo: Saldo = {demanda_id:'example',data_referencia:null,situacao:'CONFERIR', familias:[]}
+ assert.equal(correspondeSaldo(undefined,'SEM'),false)
+ assert.equal(correspondeSaldo(saldo,'COM'),false)
+ assert.equal(correspondeSaldo(saldo,'CONFERIR'),true)
+ assert.equal(correspondeSaldo({...saldo,situacao:'SEM'},'SEM'),true)
+ assert.equal(correspondeSaldo({...saldo,situacao:'COM'},'COM'),true)
+ assert.equal(correspondeSaldo(undefined,''),true)
+})

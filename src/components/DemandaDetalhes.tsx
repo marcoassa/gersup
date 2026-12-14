@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import SaldoDemanda from './SaldoDemanda'
+import type { Saldo } from '@/lib/estoqueDemandas'
 import { X, Save, Plus, AlertTriangle } from 'lucide-react'
 import { buscarEstoque, detalheDemanda, opcoesCompra, salvarAtendimento, salvarDemanda } from '@/lib/demandas'
 import { ESTADOS, VIGENCIAS, PRIORIDADES, registros, safeLink, texto } from '@/lib/demandasModel'
@@ -52,7 +54,7 @@ function FormAtendimento({ demandaId, existing, onSaved, onCancel }: { demandaId
  </form>
 }
 
-export default function DemandaDetalhes({ demanda, all, onClose, onSaved }: { demanda: Demanda; all: Demanda[]; onClose: () => void; onSaved: (d: Demanda) => void }) {
+export default function DemandaDetalhes({ demanda, saldo, all, onClose, onSaved }: { demanda: Demanda; saldo?: Saldo; all: Demanda[]; onClose: () => void; onSaved: (d: Demanda) => void }) {
  const dialog = useRef<HTMLDialogElement>(null)
  const [d, setD] = useState(demanda), [dirty, setDirty] = useState(false), [tab, setTab] = useState('dados'), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
  const [related, setRelated] = useState<{ atendimentos: Atendimento[]; historico: Historico[] }>({ atendimentos: [], historico: [] })
@@ -70,6 +72,10 @@ export default function DemandaDetalhes({ demanda, all, onClose, onSaved }: { de
    <div className="flex gap-2 flex-wrap">{[['dados', 'Dados e acompanhamento'], ['fontes', 'Fontes e candidatos'], ['atendimentos', 'Atendimentos confirmados'], ['historico', 'Histórico']].map(([v, l]) => <button key={v} className={tab === v ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab(v)}>{l}</button>)}</div>
    {error && <p role="alert" className="text-red-300 border border-red-700 p-3 rounded">{error}</p>}{notice && <p role="status" className="text-emerald-300">{notice}</p>}
    {tab === 'dados' && <form onSubmit={save} className="space-y-4">
+    {(['pn','mpn','cm','descricao','estoque_master'] as const).some(k => (d[k] || '') !== (demanda[k] || ''))
+     ? <p className="text-sm text-amber-300">Salve a identificação para atualizar a consulta de estoque.</p>
+     : <SaldoDemanda saldo={saldo} />}
+    <Field label="Código do componente para consultar a família (opcional)"><input className="input" value={d.estoque_master || ''} placeholder="Automático por referência. Informe o código para substituir o vínculo." onChange={e => change('estoque_master', e.target.value)} /></Field>
     {d.pendencias && <div className="bg-amber-950/30 border border-amber-700 rounded-lg p-4 text-sm"><AlertTriangle size={18} className="mb-2 text-amber-300" /><p className="whitespace-pre-wrap">{d.pendencias}</p></div>}
     <Field label="Descrição"><textarea required className="input" value={d.descricao} onChange={e => change('descricao', e.target.value)} /></Field>
     <div className="grid md:grid-cols-2 gap-4"><Field label="Requisitante / OM / oficina"><input className="input" value={d.requisitante} onChange={e => change('requisitante', e.target.value)} /></Field><Field label="Quantidade e unidade"><input className="input" value={d.quantidade_atual} onChange={e => change('quantidade_atual',e.target.value)} /></Field><Field label="Origem / grupo"><input className="input" value={d.grupo} onChange={e => change('grupo',e.target.value)} /></Field></div>
@@ -82,7 +88,7 @@ export default function DemandaDetalhes({ demanda, all, onClose, onSaved }: { de
     <div className="grid md:grid-cols-3 gap-4"><Select label="Prioridade" value={d.prioridade} options={PRIORIDADES} onChange={v => change('prioridade', v)} /><Field label="Data de necessidade"><input type="date" className="input" value={d.data_necessidade || ''} onChange={e => change('data_necessidade', e.target.value || null)} /></Field><Field label="Responsável pelo acompanhamento"><input className="input" value={d.responsavel} onChange={e => change('responsavel', e.target.value)} /></Field></div>
     <Field label="Próxima ação"><textarea className="input" value={d.proxima_acao} onChange={e => change('proxima_acao', e.target.value)} /></Field>
     <Field label="Pendências a resolver"><textarea className="input" rows={4} value={d.pendencias} onChange={e => change('pendencias', e.target.value)} /></Field>
-    <Select label="Revisão dos dados" value={d.revisao} options={{ PENDENTE: 'Pendente', VALIDADA: 'Validada' }} onChange={v => { setD(old => ({ ...old, revisao: v as Demanda['revisao'], pendencias: v === 'VALIDADA' ? '' : old.pendencias })); setDirty(true) }} />
+
     <Field label="Observações de acompanhamento"><textarea className="input" rows={3} value={d.observacoes} onChange={e => change('observacoes', e.target.value)} /></Field>
     <Field label="Justificativa / evidência do atendimento"><textarea className="input" value={d.justificativa} onChange={e => change('justificativa', e.target.value)} /></Field>
     <p className="text-sm text-surface-300">Atendida significa que o atendimento foi concluído. Informe a evidência no campo acima. As fontes originais permanecem preservadas; este registro não movimenta estoque nem altera os pedidos.</p>
@@ -97,4 +103,3 @@ export default function DemandaDetalhes({ demanda, all, onClose, onSaved }: { de
   </div>
  </dialog>
 }
-

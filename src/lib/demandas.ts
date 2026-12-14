@@ -1,3 +1,4 @@
+import type { Saldo } from './estoqueDemandas'
 import { supabase } from './supabase'
 import { camposEditaveis, validarAtendimento, validarDemanda } from './demandasModel'
 import type { Demanda, Atendimento, AtendimentoInput, Historico, Registro } from './demandasModel'
@@ -12,6 +13,11 @@ export async function listarDemandas(): Promise<Demanda[]> {
  }
 }
 export async function salvarDemanda(d: Demanda): Promise<Demanda> {
+ if (d.estoque_master?.trim()) {
+  const {data,error} = await supabase.from('produtos').select('cd_comp').eq('cd_comp',d.estoque_master.trim()).eq('ativo',true).maybeSingle()
+  if (error) throw error
+  if (!data) throw new Error('Componente não localizado no catálogo ativo. Confira o código ou deixe em branco para buscar automaticamente.')
+ }
  const invalid = validarDemanda(d); if (invalid) throw new Error(invalid)
  const { data, error } = await supabase.from('demandas').update(camposEditaveis(d)).eq('id', d.id).eq('versao', d.versao).select('*').maybeSingle()
  if (error) throw error
@@ -56,10 +62,12 @@ export async function buscarEstoque(termo: string): Promise<Registro[]> {
  return data as Registro[]
 }
 
-export async function concluirRevisao(d: Demanda) {
- const { data, error } = await supabase.from('demandas').update({ revisao: 'VALIDADA', pendencias: '' }).eq('id',d.id).eq('versao',d.versao).select('*').maybeSingle()
- if (error) throw error
- if (!data) throw new Error('Registro alterado em outra sessão. Atualize a lista.')
- return data as Demanda
+export async function listarSaldos(): Promise<Record<string, Saldo>> {
+ const saldos: Record<string, Saldo> = {}
+ for (let start=0; ; start+=500) {
+  const {data,error} = await supabase.from('demandas_saldos').select('*').order('codigo').range(start,start+499)
+  if (error) throw error
+  for (const item of data as Saldo[]) saldos[item.demanda_id] = item
+  if (data.length < 500) return saldos
+ }
 }
-

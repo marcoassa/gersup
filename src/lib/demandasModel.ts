@@ -9,6 +9,7 @@ export const hojeLocal = () => new Date().toLocaleDateString('en-CA', { timeZone
 export function referenciasVigentes(d: Pick<Demanda, 'pregoes_vigentes'>, hoje = hojeLocal()) { return (d.pregoes_vigentes || []).filter(r => r.pregao && r.item && r.vigencia_final >= hoje) }
 export function vigenciaEfetiva(d: Pick<Demanda, 'pregao_vigencia' | 'pregoes_vigentes'>, hoje = hojeLocal()): keyof typeof VIGENCIAS { return d.pregao_vigencia === 'SIM' ? (referenciasVigentes(d, hoje).length ? 'SIM' : 'NAO') : d.pregao_vigencia || 'A_VERIFICAR' }
 export interface Demanda {
+ estoque_master?: string | null
  quantidade_atual: string; pregao_vigencia: keyof typeof VIGENCIAS; pregoes_vigentes: PregaoDemanda[]
  id: string; codigo: string; grupo: string; descricao: string; requisitante: string; quantidade_original: string
  cm: string; pn: string; mpn: string; situacao_fonte: string
@@ -38,7 +39,7 @@ export function validarDemanda(d: Demanda): string | null {
  if (!d.descricao.trim()) return 'Informe a descrição.'
  if (d.entrega !== 'A_VERIFICAR' && !d.evidencia_entrega.trim()) return 'Informe a evidência da situação de entrega.'
  if (['ATENDIDA', 'PARCIALMENTE_ATENDIDA'].includes(d.estado_demanda) && !d.justificativa.trim()) return 'Informe a evidência do atendimento integral ou parcial.'
- if (d.revisao === 'VALIDADA' && d.pendencias.trim()) return 'Resolva ou retire as pendências antes de marcar a revisão como validada. O histórico preservará o texto anterior.'
+
  return null
 }
 export function validarAtendimento(a: AtendimentoInput): string | null {
@@ -51,6 +52,5 @@ export function validarAtendimento(a: AtendimentoInput): string | null {
 }
 export function camposEditaveis(d: Demanda) {
  const { grupo, quantidade_atual, pregao_vigencia, pregoes_vigentes, descricao, requisitante, cm, pn, mpn, estado_demanda, etapa_compra, entrega, evidencia_entrega, prioridade, data_necessidade, responsavel, proxima_acao, observacoes, pendencias, revisao, justificativa } = d
- return { grupo, quantidade_atual, pregao_vigencia, pregoes_vigentes, descricao, requisitante, cm, pn, mpn, estado_demanda, etapa_compra, entrega, evidencia_entrega, prioridade, data_necessidade: data_necessidade || null, responsavel, proxima_acao, observacoes, pendencias, revisao, justificativa }
+ return { grupo, quantidade_atual, pregao_vigencia, pregoes_vigentes, descricao, requisitante, cm, pn, mpn, estado_demanda, etapa_compra, entrega, evidencia_entrega, prioridade, data_necessidade: data_necessidade || null, responsavel, proxima_acao, observacoes, pendencias, revisao: pendencias.trim() ? 'PENDENTE' : revisao, justificativa, estoque_master: d.estoque_master?.trim() || null }
 }
-

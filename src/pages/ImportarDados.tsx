@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react'
 import { Upload, CheckCircle, AlertTriangle, X, ChevronDown, ChevronUp, Play } from 'lucide-react'
+import { saldosCsv } from '@/lib/estoqueDemandas'
 import Papa from 'papaparse'
 import { supabase } from '@/lib/supabase'
 import {
@@ -236,19 +237,31 @@ export default function ImportarDados() {
       })
       setProg('estoque', 0)
 
+      const dia = new Date().toISOString().slice(0, 10)
       const estoqueRows = result.estoquePorMaster.map(e => ({
         cd_comp: e.cdCompMaster,
         ambiente: 'CAVEX',
         estoque_lib: e.qtdLib,
         estoque_res: e.qtdRsv,
         estoque_total: e.estoqueTotal,
-        data_referencia: new Date().toISOString().slice(0, 10),
+        data_referencia: dia,
       }))
 
       const err = await upsertBatch('estoque', estoqueRows, 'cd_comp,ambiente',
         n => { setProg('estoque', n); setEtapa('estoque', { linhasImportadas: n }) }
       )
       if (err) throw new Error(err)
+      // As demandas também podem usar referências fora do mercado interno.
+      if (estoqueRows.length && rows.some(r => r.PN || r.MPN)) {
+        for (let start = 0; ; start += 500) {
+          const {data, error} = await supabase.from('demandas').select('id,descricao,cm,pn,mpn').order('codigo').range(start,start+499)
+          if (error) throw new Error('Estoque importado. Falha ao consultar demandas: ' + error.message)
+          const saldos = saldosCsv(rows, data, dia)
+          const falha = await upsertBatch('demandas_estoque_csv', saldos, 'demanda_id', () => {})
+          if (falha) throw new Error('Estoque importado. Falha ao atualizar demandas: ' + falha)
+          if (data.length < 500) break
+        }
+      }
       setEtapa('estoque', { status: 'ok', linhasImportadas: estoqueRows.length })
     } catch (e: any) {
       setEtapa('estoque', { status: 'erro', erro: e.message })

@@ -1,9 +1,10 @@
+import { resumoAtas, situacaoAta } from '@/lib/sincronizacaoAtas'
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, Edit2, Check, X, RefreshCw, Trash2, AlertTriangle, Loader2, Search, Box, Pencil, Printer, CheckCircle2, Upload } from 'lucide-react'
 import { useQuery } from '@/hooks/useQuery'
 import { supabase } from '@/lib/supabase'
-import { getPregaoById, updatePregao, deletePregao, updateItemPregao, getProdutosPaginado, atualizarEmpenhoItemPregao, recalcularSaldosPregaoDePedidos } from '@/lib/api'
+import { getPregaoById, updatePregao, deletePregao, updateItemPregao, getProdutosPaginado, atualizarEmpenhoItemPregao } from '@/lib/api'
 import { importarOuAtualizarPregaoPorPncp } from '@/lib/comprasGovApi'
 import { upsertPregaoPncp } from '@/lib/upsertPregao'
 import { enrichPregao, enrichItem, formatCurrency, formatDate, formatPercent, cn, getSiTitulo, extrairTituloItem, extrairModeloMarcaRef } from '@/lib/utils'
@@ -71,11 +72,25 @@ export default function PregaoDetalhes() {
     return list.sort((a, b) => a.numero_item - b.numero_item)
   }, [pregao])
 
+  const grupos = useMemo(() => {
+    const atas = new Map<string, typeof itensList>()
+    for (const item of itensList) {
+      const id = item.id_pncp_ata || 'sem-ata'
+      const lista = atas.get(id) ?? []
+      lista.push(item)
+      atas.set(id, lista)
+    }
+    return [...atas.entries()].sort(([,a],[,b]) =>
+      (a[0].data_vigencia_final || '9999').localeCompare(b[0].data_vigencia_final || '9999'))
+  }, [itensList])
+  const prazos = useMemo(() => resumoAtas(itensList),[itensList])
+  const [ataFiltro, setAtaFiltro] = useState('')
   const itensFiltrados = useMemo(() => {
-    if (!searchItens.trim()) return itensList
+    const lista = ataFiltro ? itensList.filter(i => (i.id_pncp_ata || 'sem-ata') === ataFiltro) : itensList
+    if (!searchItens.trim()) return lista
     const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     const q = normalize(searchItens.trim())
-    return itensList.filter(item =>
+    return lista.filter(item =>
       (item.descricao && normalize(item.descricao).includes(q)) ||
       (item.descricao_tr && normalize(item.descricao_tr).includes(q)) ||
       (item.cd_comp_master && normalize(item.cd_comp_master).includes(q)) ||
@@ -83,7 +98,7 @@ export default function PregaoDetalhes() {
       (!item.descricao_tr && normalize('SEM TERMO DE REFERENCIA').includes(q)) ||
       String(item.numero_item) === q
     )
-  }, [itensList, searchItens])
+  }, [itensList, searchItens, ataFiltro])
 
   // Efeito para rolar a tela até o item pesquisado na busca global
   useEffect(() => {
@@ -264,18 +279,15 @@ export default function PregaoDetalhes() {
     setResultadoAtualizacao(null)
     try {
       const dados = await importarOuAtualizarPregaoPorPncp(pregao.id_pncp_compra)
-      const { error } = await upsertPregaoPncp(dados)
+      const { data: relatorio, error } = await upsertPregaoPncp(dados)
       if (error) throw new Error(error)
-      if (pregao.id) {
-        await recalcularSaldosPregaoDePedidos(pregao.id)
-      }
-      setResultadoAtualizacao({ ok: true, msg: 'Atualizado com sucesso' })
+      setResultadoAtualizacao({ ok: !relatorio?.pendencias, msg: relatorio?.resumo || 'Pregão atualizado' })
       refetch()
     } catch (err) {
       setResultadoAtualizacao({ ok: false, msg: (err as Error).message || 'Erro ao atualizar' })
     } finally {
       setAtualizando(false)
-      setTimeout(() => setResultadoAtualizacao(null), 4000)
+
     }
   }
 
@@ -331,7 +343,7 @@ export default function PregaoDetalhes() {
         <td class="num">${formatCurrency(Number(item.valor_unitario))}</td>
         <td class="mono">${item.cd_comp_master ?? '—'}</td>
         <td class="mono">${item.cm || item.produto?.cm || '—'}</td>
-        <td class="center"><span class="badge" style="color:${statusColor(item.status_item)};border-color:${statusColor(item.status_item)}40">${item.status_item}</span></td>
+        <td class="center"><span class="badge" style="color:${statusColor(item.status_item)};border-color:${statusColor(item.status_item)}40">${situacaoAta(item) === "Vigente" ? item.status_item : situacaoAta(item)}</span><br/>${item.data_vigencia_final ? formatDate(item.data_vigencia_final) : "—"}</td>
       </tr>
     `
     }).join('')
@@ -389,7 +401,7 @@ export default function PregaoDetalhes() {
     <div class="kpi"><div class="kpi-label">Valor Total</div><div class="kpi-value">${formatCurrency(card.valor_total)}</div></div>
     <div class="kpi"><div class="kpi-label">Empenhado</div><div class="kpi-value amber">${formatPercent(card.percentual_empenhado)}</div></div>
     <div class="kpi"><div class="kpi-label">Saldo Disponível</div><div class="kpi-value ${card.saldo_disponivel <= 0 ? 'red' : 'green'}">${formatCurrency(card.saldo_disponivel)}</div></div>
-    <div class="kpi"><div class="kpi-label">Validade da Ata</div><div class="kpi-value ${card.status === 'VENCIDO' ? 'red' : card.status === 'A_VENCER' ? 'amber' : ''}">${formatDate(card.data_vencimento)}</div></div>
+    <div class="kpi"><div class="kpi-label">Último vencimento</div><div class="kpi-value ${card.status === 'VENCIDO' ? 'red' : card.status === 'A_VENCER' ? 'amber' : ''}">${formatDate(card.data_vencimento)}</div></div>
   </div>
 
   <div class="section">
@@ -490,22 +502,21 @@ export default function PregaoDetalhes() {
               ? <><Loader2 size={13} className="animate-spin" /> Atualizando...</>
               : <><RefreshCw size={13} /> Atualizar</>}
           </button>
-          {resultadoAtualizacao && (
-            <span className={cn(
-              'flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border animate-fade-in',
-              resultadoAtualizacao.ok
-                ? 'bg-emerald-900/40 text-emerald-300 border-emerald-500/30'
-                : 'bg-red-900/40 text-red-300 border-red-500/30'
-            )}>
-              {resultadoAtualizacao.ok ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
-              {resultadoAtualizacao.msg}
-            </span>
-          )}
+
           <button className="btn-secondary !py-1.5 !px-3" onClick={handlePrint} title="Imprimir relatório do pregão">
             <Printer size={13} /> Imprimir
           </button>
         </div>
       </div>
+
+      {resultadoAtualizacao && (
+        <div role="status" className={cn('mb-3 flex items-start gap-2 rounded-lg border p-3 text-xs', resultadoAtualizacao.ok
+          ? 'border-emerald-700/50 text-emerald-300' : 'border-amber-600/50 text-amber-300')}>
+          {resultadoAtualizacao.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+          <div className="flex-1 whitespace-pre-line max-h-40 overflow-y-auto">{resultadoAtualizacao.msg}</div>
+          <button aria-label="Fechar relatório" onClick={() => setResultadoAtualizacao(null)}><X size={16}/></button>
+        </div>
+      )}
 
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -513,7 +524,7 @@ export default function PregaoDetalhes() {
         <div className="stat-card"><span className="stat-label">Empenhado</span><span className="stat-value text-base text-amber-400">{formatPercent(card.percentual_empenhado)}</span></div>
         <div className="stat-card"><span className="stat-label">Saldo Disponível</span><span className={cn('stat-value text-base', card.saldo_disponivel <= 0 ? 'text-red-400' : 'text-emerald-400')}>{formatCurrency(card.saldo_disponivel)}</span></div>
         <div className="stat-card">
-          <span className="stat-label">Validade da Ata</span>
+          <span className="stat-label">Último vencimento</span>
           {editandoValidade ? (
             <div className="flex items-center gap-1 mt-1">
               <input type="date" className="input text-xs py-1" defaultValue={card.data_vencimento} onChange={e => setValidadeEdit(e.target.value)} />
@@ -528,6 +539,29 @@ export default function PregaoDetalhes() {
           )}
         </div>
       </div>
+
+      {grupos.length > 0 && <details className="card text-xs">
+        <summary className="cursor-pointer font-medium text-surface-100">
+          Atas e fornecedores · {prazos.total} atas
+          {prazos.proxima && <span className="ml-3 text-primary-300">Próximo vencimento em {formatDate(prazos.proxima)}</span>}
+        </summary>
+        <div className="mt-3 overflow-x-auto">
+          <table className="table-base">
+            <thead><tr><th>Ata</th><th>Fornecedor</th><th>Início</th><th>Vencimento</th><th>Itens</th><th>Situação</th></tr></thead>
+            <tbody>{grupos.map(([id,lista]) => {
+              const i = lista[0]
+              const nomes = new Set(lista.map(t=>t.fornecedor_nome).filter(Boolean))
+              return <tr key={id}>
+                <td>{i.numero_ata || 'Sem ata'}</td>
+                <td>{nomes.size>1 ? 'Conferir fornecedores' : i.fornecedor_nome || '—'}</td>
+                <td>{i.data_vigencia_inicial ? formatDate(i.data_vigencia_inicial) : '—'}</td>
+                <td>{i.data_vigencia_final ? formatDate(i.data_vigencia_final) : '—'}</td>
+                <td>{lista.length}</td><td>{situacaoAta(i)}</td>
+              </tr>
+            })}</tbody>
+          </table>
+        </div>
+      </details>}
 
       {/* Objeto editável + NUP */}
       <div className="card space-y-3">
@@ -598,6 +632,10 @@ export default function PregaoDetalhes() {
       <div className="card p-0 overflow-hidden">
         <div className="px-6 py-4 border-b border-surface-600/40 flex flex-wrap items-center gap-3">
           <h3 className="text-sm font-semibold">Itens do Pregão</h3>
+            <select aria-label="Filtrar por ata" className="input w-auto text-xs py-1" value={ataFiltro} onChange={e=>setAtaFiltro(e.target.value)}>
+              <option value="">Todas as atas</option>
+              {grupos.map(([id,lista])=><option key={id} value={id}>{lista[0].numero_ata || 'Sem ata'} ({lista.length})</option>)}
+            </select>
           <span className="text-xs text-surface-400">
             {itensFiltrados.length !== itensList.length
               ? `${itensFiltrados.length} de ${itensList.length} item(s)`
@@ -625,7 +663,7 @@ export default function PregaoDetalhes() {
                 <th>Nº</th><th>Descrição</th><th>Un.</th>
                 <th className="text-right">Licitado</th><th className="text-right">Empenhado</th>
                 <th className="text-right">Saldo</th><th className="text-right">Vl. Unit.</th>
-                <th>MASTER</th><th>CM</th><th className="text-center">Status</th>
+                <th>MASTER</th><th>CM</th><th>Ata / Vigência</th><th className="text-center">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -768,8 +806,24 @@ export default function PregaoDetalhes() {
                   <td className="font-mono text-xs text-surface-400">
                     {item.cm || item.produto?.cm || '—'}
                   </td>
-                  <td className="text-center">
-                    {item.status_pncp && item.status_pncp !== 'Homologado' ? (
+                  <td className="text-xs whitespace-nowrap">
+                  <div className="font-mono">{item.numero_ata || '—'}</div>
+                  <div className="text-surface-300">{item.data_vigencia_final ? formatDate(item.data_vigencia_final) : 'Sem vigência'}</div>
+                  <details className="mt-1 text-[11px] text-surface-400">
+                    <summary className="cursor-pointer text-primary-300">Preço e histórico</summary>
+                    <p>Original • {formatCurrency(Number(item.valor_original ?? item.valor_unitario))}</p>
+                    <p>Vigente • {formatCurrency(Number(item.valor_unitario))}</p>
+                    {item.data_reajuste && <p>Reajuste em {formatDate(item.data_reajuste)}</p>}
+                    {item.historico_ata?.map((h, k) => <div key={k} className="border-t border-surface-600 py-1">
+                      <p>{formatDate(h.em)} • posição anterior</p>
+                      <p>{h.ata} · {h.ate && formatDate(h.ate)}</p>
+                      <p>{formatCurrency(Number(h.valor))} · saldo {h.saldo}</p>
+                    </div>)}
+                  </details>
+                </td>
+                <td className="text-center">
+                  {situacaoAta(item) !== 'Vigente' ? <span className="badge text-amber-300">{situacaoAta(item)}</span> :
+                  item.status_pncp && item.status_pncp !== 'Homologado' ? (
                       <span className="badge bg-surface-700/60 text-surface-300 border-surface-600/50 uppercase text-[9px]">
                         {item.status_pncp}
                       </span>

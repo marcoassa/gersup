@@ -1,3 +1,4 @@
+import { resumoAtas } from '@/lib/sincronizacaoAtas'
 import { useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Banknote, CheckCircle, FileText, Package, Clock } from 'lucide-react'
@@ -43,9 +44,9 @@ function PregaoCardUI({ card, onClick }: { card: PregaoCard; onClick: () => void
           </p>
         </div>
         <div>
-          <p className="text-surface-400">Validade</p>
+          <p className="text-surface-400">{card.status === 'VENCIDO' ? 'Último vencimento' : 'Próximo vencimento'}</p>
           <p className={cn('font-semibold', card.status === 'VENCIDO' ? 'text-red-400' : card.status === 'A_VENCER' ? 'text-amber-400' : 'text-surface-100')}>
-            {formatDate(card.data_vencimento)}
+            {formatDate(resumoAtas(card.itens ?? []).proxima ?? card.data_vencimento)}
           </p>
         </div>
         <div>

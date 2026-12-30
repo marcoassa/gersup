@@ -56,6 +56,13 @@ export interface Pregao {
 }
 
 export interface ItemPregao {
+  id_pncp_ata?: string | null
+  numero_ata?: string | null
+  data_vigencia_inicial?: string | null
+  data_vigencia_final?: string | null
+  valor_original?: number | null
+  data_reajuste?: string | null
+  historico_ata?: Array<{em:string; ate:string; valor:number; saldo:number; ata:string}>
   id: string
   pregao_id: string
   numero_item: number

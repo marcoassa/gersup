@@ -1,3 +1,4 @@
+import { podeComprar } from '@/lib/sincronizacaoAtas'
 import { useState, useMemo } from 'react'
 import { AlertTriangle, Plus, X } from 'lucide-react'
 import type { Pregao, ItemCompras } from '@/types'
@@ -16,6 +17,7 @@ export default function ModalAdicionarAvulso({ onClose, onAdd, pregoes }: ModalA
 
   const ativos = useMemo(() => {
     return pregoes.filter(p => calcStatusPregao(p.data_vencimento) !== 'VENCIDO')
+      .map(p => ({...p, itens: p.itens?.filter(i => podeComprar(i))})).filter(p => p.itens?.length)
   }, [pregoes])
 
   const pregaoSelecionado = useMemo(() => {
@@ -27,7 +29,7 @@ export default function ModalAdicionarAvulso({ onClose, onAdd, pregoes }: ModalA
   }, [pregaoSelecionado, selectedItemId])
 
   const handleAdd = () => {
-    if (!pregaoSelecionado || !itemSelecionado) return
+    if (!pregaoSelecionado || !itemSelecionado || !podeComprar(itemSelecionado)) return
 
     const refModel = extrairModeloMarcaRef(itemSelecionado.descricao_tr)
     const descRef = refModel !== 'SEM TERMO DE REFERENCIA'

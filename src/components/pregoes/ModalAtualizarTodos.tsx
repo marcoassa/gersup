@@ -15,6 +15,8 @@ interface ResultadoProcessamento {
   id: string
   status: StatusItem
   erro?: string
+  resumo?: string
+  pendencias?: number
 }
 
 export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSuccess }: Props) {
@@ -69,13 +71,13 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
         
         if (abortRef.current) throw new Error('Operação cancelada pelo usuário')
         
-        const { error: saveErr } = await upsertPregaoPncp(dados)
+        const { data: log, error: saveErr } = await upsertPregaoPncp(dados, () => abortRef.current)
         
         if (saveErr) {
           throw new Error(saveErr)
         }
 
-        novosResultados[i].status = 'sucesso'
+        novosResultados[i] = { id,status:'sucesso', resumo:log?.resumo,pendencias:log?.pendencias }
       } catch (err: unknown) {
         const e = err as Error
         novosResultados[i].status = 'erro'
@@ -124,7 +126,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
           </div>
           <div className="flex-1">
             <h2 className="text-sm font-bold text-white">Atualizar Todos os Pregões</h2>
-            <p className="text-xs text-surface-300 mt-0.5">Sincronizando saldos e dados do PNCP em lote</p>
+            <p className="text-xs text-surface-300 mt-0.5">Conferência de atas, vigências, preços e saldos por pregão</p>
           </div>
           {!emExecucao && (
             <button onClick={handleClose} className="text-surface-400 hover:text-white transition-colors p-1 rounded">
@@ -157,7 +159,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
             <div className="flex gap-4 text-xs">
               <div className="flex items-center gap-1.5 text-emerald-400">
                 <CheckCircle2 size={14} />
-                <span>{concluidosCount} Sucesso</span>
+                <span>{concluidosCount} processado(s)</span>
               </div>
               <div className="flex items-center gap-1.5 text-red-400">
                 <AlertCircle size={14} />
@@ -174,7 +176,11 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
                 <div key={r.id} className="flex items-start justify-between bg-surface-800/30 border border-surface-700/50 p-2.5 rounded-lg text-xs">
                   <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                     <span className="font-mono text-surface-200 truncate">{r.id}</span>
-                    {r.erro && <span className="text-red-400 line-clamp-2 text-[11px] mt-1">{r.erro}</span>}
+                    {r.resumo && <details className={r.pendencias ? 'text-amber-300' : 'text-surface-300'}>
+                      <summary className="cursor-pointer">{r.resumo.split('\n')[0]} · {r.pendencias || 0} pendência(s)</summary>
+                      <div className="whitespace-pre-line py-1">{r.resumo}</div>
+                    </details>}
+                    {r.erro && <span className="text-red-400 whitespace-pre-line text-[11px] mt-1">{r.erro}</span>}
                   </div>
                   <div className="ml-3 shrink-0 flex items-center">
                     {r.status === 'pendente' && <span className="text-surface-300 text-[10px] uppercase font-semibold">Pendente</span>}
@@ -185,7 +191,8 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
                         <span className="text-[10px] uppercase font-semibold">Processando</span>
                       </div>
                     )}
-                    {r.status === 'sucesso' && (
+                    {r.status === 'sucesso' && !!r.pendencias && <span className="text-amber-300">Revisar</span>}
+                  {r.status === 'sucesso' && !r.pendencias && (
                       <div className="flex items-center gap-1.5 text-emerald-400 bg-emerald-900/20 px-2 py-0.5 rounded-full border border-emerald-500/20">
                         <CheckCircle2 size={12} />
                         <span className="text-[10px] uppercase font-semibold">OK</span>

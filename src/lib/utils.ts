@@ -1,3 +1,4 @@
+import { resumoAtas, podeComprar } from './sincronizacaoAtas'
 import { differenceInDays, parseISO } from 'date-fns'
 import type {
   Pregao,
@@ -39,27 +40,9 @@ export function calcDiasParaVencer(dataVencimento: string): number {
 }
 
 export function calcStatusItem(item: ItemPregao): StatusItem {
+  if (!podeComprar(item)) return 'ESGOTADO'
   const saldo = safeNum(item.saldo_empenho)
   const licitado = safeNum(item.quantidade_licitada)
-  const empenhado = safeNum(item.quantidade_empenhada)
-
-  // Se nunca houve empenho E saldo é zero, o item simplesmente não foi usado
-  // (ex: pregão nunca ativado, item deserto/fracassado).
-  // Neste caso, considera DISPONIVEL se o status_pncp indica homologação,
-  // ou usa o próprio status_pncp para refletir a situação real.
-  if (saldo <= 0 && empenhado <= 0) {
-    // Item sem ATA (deserto/fracassado/cancelado) — não é ESGOTADO
-    const statusPncp = (item.status_pncp ?? '').toLowerCase()
-    if (statusPncp.includes('desert') || statusPncp.includes('fracass') || statusPncp.includes('cancel')) {
-      return 'ESGOTADO' // Usa ESGOTADO como proxy para "não disponível" nestes casos
-    }
-    // Pregão homologado mas nunca usado → ainda disponível
-    return 'DISPONIVEL'
-  }
-
-  // Saldo esgotado após uso real
-  if (saldo <= 0) return 'ESGOTADO'
-
   if (licitado > 0 && saldo / licitado < 0.1) return 'CRITICO'
   return 'DISPONIVEL'
 }
@@ -76,7 +59,10 @@ export function enrichPregao(pregao: Pregao): PregaoCard {
       .reduce((acc, i) => acc + (safeNum(i.quantidade_licitada) * safeNum(i.valor_unitario)), 0)
   }
   const valorEmpenhado = safeNum(pregao.valor_empenhado)
-  const saldoDisponivel = valorTotal - valorEmpenhado
+  const atas = resumoAtas(itens)
+  const prazo = atas.proxima ?? pregao.data_vencimento
+  const saldoDisponivel = itens.length ? itens.filter(i => podeComprar(i))
+    .reduce((s,i) => s + safeNum(i.saldo_empenho)*safeNum(i.valor_unitario),0) : valorTotal - valorEmpenhado
   const percentualEmpenhado = safeDivide(valorEmpenhado * 100, valorTotal)
   const itensEnriquecidos = itens.map(enrichItem)
   const itensCriticos = itensEnriquecidos.filter(i => i.status_item === 'CRITICO').length
@@ -93,13 +79,13 @@ export function enrichPregao(pregao: Pregao): PregaoCard {
   return {
     ...pregao,
     numero_pregao: numeroAjustado,
-    status: calcStatusPregao(pregao.data_vencimento),
+    status: calcStatusPregao(prazo),
     percentual_empenhado: percentualEmpenhado,
     saldo_disponivel: saldoDisponivel,
     quantidade_itens: itens.length,
     itens_criticos: itensCriticos,
     itens_esgotados: itensEsgotados,
-    dias_para_vencer: calcDiasParaVencer(pregao.data_vencimento),
+    dias_para_vencer: calcDiasParaVencer(prazo),
   }
 }
 
@@ -531,4 +517,3 @@ export function formatarObservacoesComNc(texto: string | null | undefined, numer
   }
   return limpo || null
 }
-

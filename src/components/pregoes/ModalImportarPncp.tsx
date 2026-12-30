@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { X, Search, CheckCircle2, AlertCircle, Loader2, Download, RefreshCw, Info, AlertTriangle } from 'lucide-react'
+import { X, Search, CheckCircle2, AlertCircle, Loader2, Download, RefreshCw, Info } from 'lucide-react'
 import { parsePncpId, importarOuAtualizarPregaoPorPncp } from '@/lib/comprasGovApi'
 import { upsertPregaoPncp } from '@/lib/upsertPregao'
 
@@ -16,7 +16,7 @@ interface Resultado {
   itensNovos: number
   itensAtualizados: number
   dataAtualizacao: string
-  avisoSaldo?: boolean
+  resumo: string
 }
 
 const ETAPA_LABEL: Record<Etapa, string> = {
@@ -91,7 +91,7 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
 
       // Etapa 4 — Salvar
       setEtapa('salvando')
-      const { data, error: saveErr } = await upsertPregaoPncp(dados)
+      const { data, error: saveErr } = await upsertPregaoPncp(dados, () => abortRef.current)
 
       if (saveErr || !data) {
         setErro({ msg: saveErr ?? 'Erro desconhecido ao gravar no banco.', tipo: 'ERRO_BANCO' })
@@ -105,7 +105,7 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
         itensNovos: data.itensNovos,
         itensAtualizados: data.itensAtualizados,
         dataAtualizacao: new Date().toLocaleString('pt-BR'),
-        avisoSaldo: dados.avisoSaldoIndisponivel,
+        resumo: data.resumo,
       })
       setEtapa('concluido')
       onSuccess()
@@ -231,12 +231,7 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
                 </div>
                 <p className="text-surface-400 pt-0.5">Atualizado em: {resultado.dataAtualizacao}</p>
               </div>
-              {resultado.avisoSaldo && (
-                <div className="flex items-start gap-2 rounded-lg bg-amber-900/20 border border-amber-500/30 px-3 py-2">
-                  <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5" />
-                  <p className="text-[11px] text-amber-300">Itens importados, mas a API não retornou histórico de empenhos para esta Ata. A quantidade empenhada foi definida como zero e o saldo disponível permanece intacto (100%).</p>
-                </div>
-              )}
+              <div className="max-h-40 overflow-y-auto whitespace-pre-line text-xs text-surface-300">{resultado.resumo}</div>
             </div>
           )}
 

@@ -1,3 +1,4 @@
+import { resumoAtas, situacaoAta } from '@/lib/sincronizacaoAtas'
 import { useMemo, useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, Plus, RefreshCw, Box, Printer, X, FileText } from 'lucide-react'
@@ -50,7 +51,7 @@ function imprimirPregoesPDF(pregoes: any[]) {
     doc.setTextColor(255, 255, 255)
     doc.setFont('helvetica', 'bold')
     const statusLabel = STATUS_LABEL[p.status] || p.status
-    doc.text(`Pregão: ${p.numero_pregao || '—'}  |  Vencimento: ${formatDate(p.data_vencimento)}  |  Status: ${statusLabel}  |  Valor: ${formatCurrency(p.valor_total)}`, 13, cursorY + 5)
+    doc.text(`Pregão: ${p.numero_pregao || '—'}  |  Último vencimento: ${formatDate(p.data_vencimento)}  |  Status: ${statusLabel}  |  Valor: ${formatCurrency(p.valor_total)}`, 13, cursorY + 5)
     
     doc.setFontSize(7)
     doc.setFont('helvetica', 'normal')
@@ -101,7 +102,7 @@ function imprimirPregoesPDF(pregoes: any[]) {
            formatCurrency(i.valor_unitario),
            i.cd_comp_master || '—',
            i.cm || '—',
-           i.status_pncp || '—'
+           [i.numero_ata, i.data_vigencia_final && formatDate(i.data_vigencia_final), situacaoAta(i) === 'Vigente' ? i.status_pncp : situacaoAta(i)].filter(Boolean).join(' · ')
          ]
       }),
       columnStyles: {
@@ -215,6 +216,7 @@ export default function Pregoes() {
       if (!matchStatus) continue
 
       for (const item of (c.itens || [])) {
+        if (filtroStatus !== 'TODOS' && filtroStatus !== 'VENCIDO' && situacaoAta(item) !== 'Vigente') continue
         const desc = normalize(item.descricao || '')
         const tr = normalize(item.descricao_tr || '')
         const master = normalize(item.cd_comp_master || '')
@@ -462,13 +464,14 @@ export default function Pregoes() {
             <table className="table-base">
               <thead className="sticky top-0 z-10 bg-surface-800 shadow-sm">
                 <tr>
-                  <th>Pregão / ATA</th><th>Objeto</th><th>Validade</th><th>Status</th>
+                  <th>Pregão / ATA</th><th>Objeto</th><th>Vencimentos</th><th>Status</th>
                   <th className="text-right">Valor Total</th><th className="text-right">Empenhado</th>
                   <th className="text-right">Saldo</th><th className="text-center">Itens</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map(card => {
+                const atas = resumoAtas(card.itens ?? [])
                   const normQ = search.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
                   const itensCorrespondentes = search.trim().length >= 2 ? (card.itens || []).filter(i => {
                     const desc = (i.descricao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -490,7 +493,14 @@ export default function Pregoes() {
                           </div>
                         )}
                       </td>
-                      <td className={cn('text-xs', card.status === 'VENCIDO' ? 'text-red-400' : card.status === 'A_VENCER' ? 'text-amber-400' : '')}>{formatDate(card.data_vencimento)}</td>
+                      <td className={cn('text-xs', card.status === 'VENCIDO' ? 'text-red-400' : card.status === 'A_VENCER' ? 'text-amber-400' : '')}>
+                    {atas.proxima && <div className="whitespace-nowrap">Próx. {formatDate(atas.proxima)}</div>}
+                    <div className="whitespace-nowrap text-surface-300">Últ. {formatDate(card.data_vencimento)}</div>
+                    <div className="text-surface-400 whitespace-nowrap" title="Contagem por intervalo de vigência informado pelo PNCP">
+                      {atas.total} atas · {atas.longas} acima de 1 ano
+                    </div>
+                    {atas.vencidas > 0 && <div className="text-amber-400">{atas.vencidas} vencida(s)</div>}
+                  </td>
                       <td><span className={STATUS_CLASS[card.status]}>{STATUS_LABEL[card.status]}</span></td>
                       <td className="text-right text-xs">{formatCurrency(card.valor_total)}</td>
                       <td className="text-right text-xs">{formatPercent(card.percentual_empenhado)}</td>

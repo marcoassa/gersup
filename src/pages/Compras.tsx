@@ -1,3 +1,4 @@
+import { podeComprar } from '@/lib/sincronizacaoAtas'
 import { useMemo, useState, useEffect } from 'react'
 import { ShoppingCart, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, Search, Sparkles, Banknote, X, CheckCircle2, Share2, ClipboardList, Loader2, Plus, FileText, FileSpreadsheet } from 'lucide-react'
 import { useNavigate, useLocation } from 'react-router-dom'
@@ -223,7 +224,7 @@ export default function Compras() {
     const pregaoItens = new Map<string, PregaoDisponivel[]>()
     pregoes.forEach(p => {
       if (calcStatusPregao(p.data_vencimento) !== 'VENCIDO') {
-        ;(p.itens ?? []).forEach(i => {
+        ;(p.itens ?? []).filter(i => podeComprar(i)).forEach(i => {
           if (i.cd_comp_master) {
             const val = safeNum(i.valor_unitario)
             if (!pregaoItens.has(i.cd_comp_master)) {
@@ -394,7 +395,7 @@ export default function Compras() {
       const pregao = pregoes.find(p => p.id === pregaoSelecionadoId)
       if (!pregao || !pregao.itens) return []
 
-      return pregao.itens.map(itemPregao => {
+      return pregao.itens.filter(item => podeComprar(item)).map(itemPregao => {
         const itensDoPregao = pendentesDetalhesPorItemPregaoMap.get(itemPregao.id) || []
         const itensDoMaster = itemPregao.cd_comp_master ? (pendentesDetalhesPorMasterMap.get(itemPregao.cd_comp_master) || []) : []
         const todosDetalhes = consolidarDetalhesPedidos([...itensDoPregao, ...itensDoMaster])
@@ -703,6 +704,10 @@ export default function Compras() {
     // Se temos um pregaoAtivo na lista de disponíveis, os dados DEVEM vir estritamente dele.
     // Se não temos (ex: item avulso que não possui array de disponíveis mapeado igual), usamos os dados do mockItem.
     const resolved_id = pregaoAtivo ? pregaoAtivo.id : item.item_pregao_id;
+    if (resolved_id && !pregoes?.some(p => p.itens?.some(i => i.id===resolved_id && podeComprar(i)))) {
+      alert('O item não possui ata vigente com saldo e preço disponíveis.')
+      return
+    }
     const resolved_num_item = pregaoAtivo ? pregaoAtivo.numero_item : item.numero_item_pregao;
     const resolved_num_pregao = pregaoAtivo ? pregaoAtivo.numero_pregao : item.numero_pregao_ativo;
     const resolved_valor = pregaoAtivo ? (pregaoAtivo.valor_unitario ?? 0) : (item.custo_unitario_pregao ?? 0);
@@ -1803,4 +1808,3 @@ export default function Compras() {
     </div>
   )
 }
-

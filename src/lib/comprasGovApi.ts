@@ -1,35 +1,6 @@
-/**
- * GERSUP — Serviço de integração com a API de Dados Abertos do Compras.gov.br
- *
- * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  FLUXO CORRETO (validado com a API real):                               ║
- * ║                                                                          ║
- * ║  1. pncp.gov.br /orgaos/{cnpj}/compras/{ano}/{num}/atas  [PRIMÁRIO]    ║
- * ║     → Busca direta das ATAs vinculadas à compra (sem delay de sync)     ║
- * ║     → Retorna: numeroAtaRegistroPreco, sequencialAta,                   ║
- * ║       unidadeOrgao, dataVigencia, numeroControlePNCP (da ata)           ║
- * ║                                                                          ║
- * ║  1b. /modulo-arp/1_consultarARP  [FALLBACK]                            ║
- * ║     → Filtra por codigoUnidadeGerenciadora + janela de datas (365 dias) ║
- * ║     → Filtra resultado local por numeroControlePncpCompra = ID          ║
- * ║     → Usado apenas se o endpoint PNCP falhar                           ║
- * ║                                                                          ║
- * ║  2. /modulo-arp/2.1_consultarARPItem_Id  (ou 2_consultarARPItem)       ║
- * ║     → Busca itens da ARP pelo ID PNCP da ata                           ║
- * ║     → ATENÇÃO: alguns pregões PDM retornam numeroItem=null              ║
- * ║       Nesses casos, os itens PNCP da compra são usados como fonte       ║
- * ║                                                                          ║
- * ║  3. /modulo-arp/4_consultarEmpenhosSaldoItem                           ║
- * ║     → Saldo e empenhos por item (consolidação por numeroItem)           ║
- * ║                                                                          ║
- * ║  4. pncp.gov.br /orgaos/{cnpj}/compras/{ano}/{num}/itens               ║
- * ║     → Itens da compra com numeroItem correto, status e descrição        ║
- * ║     → Usado para completar itens sem ATA ou corrigir numeroItem null    ║
- * ╚══════════════════════════════════════════════════════════════════════════╝
- */
-
-// Utilizamos o proxy do Vite para contornar problemas de CORS localmente
-const BASE = '/api-compras'
+import type { Consulta, Vencedor } from './sincronizacaoAtas'
+import { limpar } from './sincronizacaoAtas'
+const BASE = import.meta.env?.DEV ? '/api-compras' : 'https://dadosabertos.compras.gov.br'
 const TAMANHO_PAGINA = 500
 
 // ─── Tipos da API ─────────────────────────────────────────────────────────────
@@ -105,49 +76,18 @@ interface EmpenhoSaldoDTO {
   [key: string]: unknown
 }
 
-// ─── Resultado estruturado para upsert ───────────────────────────────────────
-
-export interface DadosPregaoPncp {
+export interface DadosPregaoPncp extends Consulta {
   pregao: {
-    id_pncp_compra: string
-    id_pncp_ata: string
-    numero_ata: string
-    uasg_gerenciadora: string
-    numero_compra: string
-    ano_compra: number
-    objeto: string
-    status_ata: string
-    data_vigencia_inicial: string | null
-    data_vigencia_final: string | null
-    data_ultima_atualizacao_api: string
-    // campos legado
-    numero_pregao: string
-    data_vencimento: string
-    valor_total: number
-    valor_empenhado: number
+    id_pncp_compra:string
+    numero_pregao:string
+    objeto:string
+    uasg_gerenciadora:string
+    numero_compra:string
+    ano_compra:number
+    data_vigencia_final:string
+    numero_ata:string
   }
-  itens: Array<{
-    id_pncp_ata: string
-    numero_ata: string
-    uasg_gerenciadora: string
-    numero_item: number
-    descricao: string
-    unidade: string
-    valor_unitario: number
-    quantidade_licitada: number
-    quantidade_empenhada: number
-    saldo_restante: number
-    saldo_empenho: number
-    data_vigencia_inicial: string | null
-    data_vigencia_final: string | null
-    data_ultima_atualizacao_api: string
-    status_pncp?: string
-  }>
-  avisoSaldoIndisponivel?: boolean
 }
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
 function toStr(v: unknown): string {
   return v == null ? '' : String(v).trim()
 }
@@ -155,15 +95,6 @@ function toStr(v: unknown): string {
 function toNum(v: unknown): number {
   const n = Number(v)
   return isNaN(n) ? 0 : n
-}
-
-function normalizeDate(v: unknown): string | null {
-  if (!v || typeof v !== 'string') return null
-  const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
-  const br = v.match(/^(\d{2})\/(\d{2})\/(\d{4})/)
-  if (br) return `${br[3]}-${br[2]}-${br[1]}`
-  return null
 }
 
 function extractResultado<T>(raw: unknown): T[] {
@@ -176,7 +107,7 @@ function extractResultado<T>(raw: unknown): T[] {
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
-  const resp = await fetch(url, { headers: { Accept: 'application/json' } })
+  const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(18000) })
   if (!resp.ok) {
     let detail = resp.statusText
     try { detail = await resp.text() } catch { /* noop */ }
@@ -191,21 +122,13 @@ async function fetchAllPages<T>(buildUrl: (pagina: number) => string): Promise<T
 
   while (true) {
     const url = buildUrl(pagina)
-    let raw: unknown
-
-    try {
-      raw = await fetchJson(url)
-    } catch (err) {
-      if (pagina === 1) throw err
-      console.warn(`[ComprasGov] Falha na página ${pagina}, parando:`, err)
-      break
-    }
-
+    const raw = await fetchJson<unknown>(url)
     const items = extractResultado<T>(raw)
     todos.push(...items)
 
     const page = raw as ApiPage<T>
-    if (toNum(page?.paginasRestantes) <= 0 || items.length === 0) break
+    if (toNum(page?.paginasRestantes) <= 0) break
+    if (pagina>=100 || !items.length) throw new Error('Paginação ARP incompleta.')
     pagina++
   }
 
@@ -283,19 +206,16 @@ async function buscarAtasViaPncpEndpoint(
 
   while (true) {
     const url = `https://pncp.gov.br/api/pncp/v1/orgaos/${cnpj}/compras/${ano}/${numero}/atas?pagina=${pagina}&tamanhoPagina=500`
-    let raw: any
-    try {
-      raw = await fetchJson<any>(url)
-    } catch (err) {
-      if (pagina === 1) throw err
-      break
-    }
-
+    const raw = await fetchJson<any>(url)
     const items: any[] = Array.isArray(raw) ? raw : (raw?.data ?? raw?.resultado ?? [])
     todas.push(...items)
 
     const restantes = toNum(raw?.paginasRestantes ?? 0)
-    if (restantes <= 0 || items.length === 0) break
+    if (restantes <= 0) {
+      if (raw.totalRegistros != null && todas.length !== Number(raw.totalRegistros)) throw new Error('Lista de atas incompleta.')
+      break
+    }
+    if (!items.length || pagina>=100) throw new Error('Paginação de atas incompleta.')
     pagina++
   }
 
@@ -319,7 +239,7 @@ async function buscarAtasViaPncpEndpoint(
         codigoUnidadeGerenciadora: toStr(ata.unidadeOrgao?.codigoUnidade ?? ata.codigoUnidade ?? ''),
         nomeUnidadeGerenciadora: toStr(ata.unidadeOrgao?.nomeUnidade ?? ata.nomeUnidade ?? ''),
         numeroCompra: numCompraFinal,
-        anoCompra: anoAta,
+        anoCompra: Number(ano),
         dataVigenciaInicial: toStr(ata.dataVigenciaInicio ?? ata.dataVigenciaInicial ?? ''),
         dataVigenciaFinal: toStr(ata.dataVigenciaFim ?? ata.dataVigenciaFinal ?? ''),
         statusAta: 'Ata de Registro de Preços',
@@ -355,7 +275,7 @@ async function buscarTodosItensPncp(cnpj: string, ano: string, sequencial: strin
   while (true) {
     try {
       const url = `${urlBase}&pagina=${pagina}`
-      const resp = await fetch(url, { headers: { Accept: 'application/json' } })
+      const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(18000) })
       if (!resp.ok) {
         if (resp.status === 404 && pagina === 1) return [] // Pode acontecer se não existir
         throw new Error(`Erro API PNCP HTTP ${resp.status}`)
@@ -373,16 +293,23 @@ async function buscarTodosItensPncp(cnpj: string, ano: string, sequencial: strin
         if (possivelArray) items = possivelArray as PncpItemDTO[]
       }
 
-      if (items.length === 0) break
+      if (items.length === 0) {
+        if (raw?.paginasRestantes > 0 || (raw?.totalRegistros != null && Number(raw.totalRegistros)!==todos.length))
+          throw new Error('Lista de itens incompleta.')
+        break
+      }
       todos.push(...items)
 
       // Se a página retornou menos itens que o maximo (500), já acabaram as páginas
-      if (items.length < 500) break
+      if (raw?.paginasRestantes != null ? raw.paginasRestantes <= 0 : items.length < 500) {
+        if (raw?.totalRegistros != null && Number(raw.totalRegistros)!==todos.length) throw new Error('Lista de itens incompleta.')
+        break
+      }
+      if (pagina >= 100 || (pagina > 1 && items[0].numeroItem === todos[0].numeroItem)) throw new Error('Paginação de itens inválida.')
       
       pagina++
     } catch (err) {
-      console.warn(`[ComprasGov] Falha ao buscar itens do PNCP na página ${pagina}:`, err)
-      break
+      throw new Error("Falha na página " + pagina + " de itens. " + (err as Error).message)
     }
   }
 
@@ -443,15 +370,9 @@ export async function buscarTodasArpsPorIdPncp(idPncpCompra: string): Promise<Ar
     const atasDiretas = await buscarAtasViaPncpEndpoint(parsed.cnpj, parsed.ano, parsed.numero, parsed.raw, numeroCompraAdm)
     if (atasDiretas.length > 0) {
       console.info(`[ComprasGov] PNCP /atas: ${atasDiretas.length} ATA(s) encontrada(s) para ${idPncpCompra} (nº ${numeroCompraAdm || parsed.numero})`)
-      const vistas = new Set<string>()
-      return atasDiretas.filter(a => {
-        const chave = toStr(a.numeroControlePncpAta || a.numeroAtaRegistroPreco)
-        if (vistas.has(chave)) return false
-        vistas.add(chave)
-        return true
-      })
+      return atasDiretas
     }
-    console.info('[ComprasGov] PNCP /atas: nenhuma ATA encontrada, tentando fallback dadosabertos...')
+    return []
   } catch (err) {
     console.warn('[ComprasGov] PNCP /atas falhou, tentando fallback dadosabertos:', err)
   }
@@ -575,6 +496,7 @@ export async function buscarEmpenhosSaldo(
   // Consolidar por numeroItem (somar múltiplos registros do mesmo item)
   const mapa = new Map<number, EmpenhoConsolidado>()
   for (const r of todos) {
+    if (!arp.numeroControlePncpAta || (r.numeroControlePncpAta ?? r.numeroControlePNCPAta) !== arp.numeroControlePncpAta || r.quantidadeEmpenhada == null) continue
     const num = toNum(r.numeroItem)
     const existing = mapa.get(num)
     if (existing) {
@@ -593,230 +515,52 @@ export async function buscarEmpenhosSaldo(
   return mapa
 }
 
-// ─── Orquestrador principal ───────────────────────────────────────────────────
-
-// ─── Orquestrador principal ───────────────────────────────────────────────────
+// A consulta não decide vigências nem substitui valores do cadastro.
 
 export async function importarOuAtualizarPregaoPorPncp(idRaw: string): Promise<DadosPregaoPncp> {
-  // Validar formato
-  const parsed = parsePncpId(idRaw)
-  if (!parsed) {
-    throw Object.assign(
-      new Error(`ID PNCP inválido: "${idRaw}". Formato esperado: 00394452000103-1-008230/2025`),
-      { tipoErro: 'ID_INVALIDO' }
-    )
-  }
-
-  // ── Etapa 1+2: Buscar TODAS as ATAs da compra ──────────────────────────────
-  // Uma compra SRP pode ter múltiplas ATAs (uma por fornecedor vencedor de lotes)
-  let todasArps: ArpDTO[]
-  try {
-    todasArps = await buscarTodasArpsPorIdPncp(parsed.raw)
-  } catch (err) {
-    throw Object.assign(
-      new Error(`Erro ao buscar ATAs: ${(err as Error).message}`),
-      { tipoErro: 'ERRO_REDE' }
-    )
-  }
-
-  if (todasArps.length === 0) {
-    throw Object.assign(
-      new Error(
-        'Nenhuma Ata de Registro de Preços foi encontrada para este ID PNCP. ' +
-        'Verifique se a compra é do tipo SRP e se já possui ata vigente.'
-      ),
-      { tipoErro: 'ATA_NAO_ENCONTRADA' }
-    )
-  }
-
-  const agora = new Date().toISOString()
-
-  // ── Etapa 3+4: Buscar itens e empenhos de TODAS as ATAs em paralelo ────────
-  const resultadosPorAta = await Promise.all(
-    todasArps.map(async (arp) => {
-      const [itens, empenhos] = await Promise.all([
-        buscarItensArp(arp),
-        buscarEmpenhosSaldo(arp),
-      ])
-      return { arp, itens, empenhos }
-    })
-  )
-
-  // ── Consolidar itens de TODAS as ATAs ─────────────────────────────────────
-  // numero_item é único por compra (cada item vai para um único fornecedor)
-  const itensPorNumero = new Map<number, DadosPregaoPncp['itens'][number]>()
-  
-  // O aviso só deve aparecer se NENHUMA das atas tiver dados de empenho
-  const totalEmpenhos = resultadosPorAta.reduce((acc, r) => acc + r.empenhos.size, 0)
-  const avisoSaldoIndisponivel = totalEmpenhos === 0
-  
-  let valorTotal = 0
-  let valorEmpenhado = 0
-
-  const arpPrincipal = todasArps[0]
-  const idPncpCompra = toStr(arpPrincipal.numeroControlePncpCompra ?? parsed.raw)
-
-  // Vigência: intervalo mais abrangente entre todas as ATAs
-  let dataVigIniFinal: string | null = null
-  let dataVigFimFinal: string | null = null
-
-  for (const { arp, itens, empenhos } of resultadosPorAta) {
-    const ataVigIni = normalizeDate(arp.dataVigenciaInicial)
-    const ataVigFim = normalizeDate(arp.dataVigenciaFinal)
-
-    if (!dataVigIniFinal || (ataVigIni && ataVigIni < dataVigIniFinal)) dataVigIniFinal = ataVigIni
-    if (!dataVigFimFinal || (ataVigFim && ataVigFim > dataVigFimFinal)) dataVigFimFinal = ataVigFim
-
-    for (const item of itens) {
-      const numItem = toNum(item.numeroItem)
-
-      // Alguns pregões (ex: estrutura PDM) retornam numeroItem=null no módulo-arp.
-      // Nesses casos, saltamos a construção pelo módulo-arp e deixamos os itens PNCP
-      // (etapa 5) como fonte primária com números sequenciais corretos.
-      if (numItem === 0) continue
-
-      if (itensPorNumero.has(numItem)) continue // já mapeado por outra ATA
-
-      const emp = empenhos.get(numItem)
-      const qtdLicitada = toNum(
-        item.quantidadeHomologadaVencedor ?? item.quantidadeHomologadaItem ?? emp?.quantidadeLicitada ?? 0
-      )
-      const qtdEmpenhada = emp ? emp.quantidadeEmpenhada : toNum(item.quantidadeEmpenhada ?? 0)
-      const saldoRestante = emp ? emp.saldoRestante : Math.max(0, qtdLicitada - qtdEmpenhada)
-      const valorUnit = toNum(item.valorUnitario)
-      
-      // Prioriza unidadeMedida da ATA ou da API. O emp?.unidade muitas vezes retorna a Unidade Compradora (ex: 160518 - BASE...)
-      let unidade = toStr(item.unidadeMedida || item.unidade || emp?.unidade || 'UN')
-      if (unidade.includes(' - ')) unidade = 'UN' // Fallback caso pegue o nome da UG
-
-      valorTotal += qtdLicitada * valorUnit
-      valorEmpenhado += qtdEmpenhada * valorUnit
-
-      itensPorNumero.set(numItem, {
-        id_pncp_ata: toStr(arp.numeroControlePncpAta ?? ''),
-        numero_ata: toStr(arp.numeroAtaRegistroPreco),
-        uasg_gerenciadora: toStr(arp.codigoUnidadeGerenciadora),
-        numero_item: numItem,
-        descricao: toStr(item.descricaoItem),
-        unidade,
-        valor_unitario: valorUnit,
-        quantidade_licitada: qtdLicitada,
-        quantidade_empenhada: qtdEmpenhada,
-        saldo_restante: saldoRestante,
-        saldo_empenho: saldoRestante,
-        data_vigencia_inicial: normalizeDate(item.dataVigenciaInicial) ?? ataVigIni,
-        data_vigencia_final: normalizeDate(item.dataVigenciaFinal) ?? ataVigFim,
-        data_ultima_atualizacao_api: agora,
-        status_pncp: 'Homologado',
-      })
-    }
-  }
-
-  // ── Etapa 5: Buscar a lista COMPLETA de itens do PNCP e mesclar ──────────
-  const todosItensArpTemNumero = itensPorNumero.size > 0
-  try {
-    const pncpItens = await buscarTodosItensPncp(parsed.cnpj, parsed.ano, parsed.numero)
-    for (const pncp of pncpItens) {
-      const existente = itensPorNumero.get(pncp.numeroItem)
-      if (existente) {
-        existente.status_pncp = pncp.situacaoCompraItemNome ?? existente.status_pncp
-      } else {
-        const eHomologado = ['Homologado', 'Adjudicado'].includes(pncp.situacaoCompraItemNome ?? '')
-        const semAtaRealmenteVazia = !todosItensArpTemNumero && eHomologado
-        const qtdLicitada = toNum(pncp.quantidade)
-        const valorUnit = toNum(pncp.valorUnitarioEstimado)
-        const saldoItem = eHomologado ? qtdLicitada : 0
-
-        if (eHomologado) {
-          valorTotal += qtdLicitada * valorUnit
+  const p = parsePncpId(idRaw)
+  if (!p) throw new Error('Identificador PNCP inválido.')
+  const [atas, catalogo] = await Promise.all([
+    buscarTodasArpsPorIdPncp(p.raw),
+    buscarTodosItensPncp(p.cnpj,p.ano,p.numero)
+  ])
+  if (!atas.length || !catalogo.length) throw new Error('Consulta sem atas ou sem itens. Cadastro preservado.')
+  const lotes: Consulta['lotes'] = []
+  for (let i=0; i<atas.length; i+=4) {
+    const grupo = await Promise.all(atas.slice(i,i+4).map(async ata => {
+      const itens = await buscarItensArp(ata)
+      if (itens.some(l => l.numeroItem && l.quantidadeEmpenhada == null)) {
+        const saldos = await buscarEmpenhosSaldo(ata)
+        for (const l of itens) {
+          const s = saldos.get(Number(l.numeroItem))
+          if (s && l.quantidadeEmpenhada == null && s.quantidadeLicitada === Number(l.quantidadeHomologadaVencedor ?? l.quantidadeHomologadaItem))
+            l.quantidadeEmpenhada = s.quantidadeEmpenhada
         }
-
-        itensPorNumero.set(pncp.numeroItem, {
-          id_pncp_ata: semAtaRealmenteVazia ? toStr(arpPrincipal.numeroControlePncpAta ?? '') : '',
-          numero_ata: semAtaRealmenteVazia ? toStr(arpPrincipal.numeroAtaRegistroPreco) : '',
-          uasg_gerenciadora: toStr(arpPrincipal.codigoUnidadeGerenciadora),
-          numero_item: pncp.numeroItem,
-          descricao: pncp.descricao,
-          unidade: pncp.unidadeMedida || 'UN',
-          valor_unitario: valorUnit,
-          quantidade_licitada: qtdLicitada,
-          quantidade_empenhada: 0,
-          saldo_restante: saldoItem,
-          saldo_empenho: saldoItem,
-          data_vigencia_inicial: semAtaRealmenteVazia ? normalizeDate(arpPrincipal.dataVigenciaInicial) : null,
-          data_vigencia_final: semAtaRealmenteVazia ? normalizeDate(arpPrincipal.dataVigenciaFinal) : null,
-          data_ultima_atualizacao_api: agora,
-          status_pncp: pncp.situacaoCompraItemNome || 'Cancelado/Deserto',
-        })
       }
-    }
-  } catch (err) {
-    console.warn('[ComprasGov] Erro ao tentar cruzar itens com PNCP:', err)
+      return {ata,itens}
+    }))
+    lotes.push(...grupo)
   }
-
-  const itens = Array.from(itensPorNumero.values())
-    .sort((a, b) => a.numero_item - b.numero_item)
-
-  if (itens.length === 0) {
-    throw Object.assign(
-      new Error('ATAs localizadas, mas nenhum item foi retornado pela API.'),
-      { tipoErro: 'ITENS_VAZIOS' }
-    )
-  }
-
-  const anoCompra = toNum(arpPrincipal.anoCompra) || parseInt(parsed.ano)
-
-  return {
-    pregao: {
-      id_pncp_compra: idPncpCompra,
-      id_pncp_ata: toStr(arpPrincipal.numeroControlePncpAta ?? ''),
-      numero_ata: toStr(arpPrincipal.numeroAtaRegistroPreco),
-      uasg_gerenciadora: toStr(arpPrincipal.codigoUnidadeGerenciadora),
-      numero_compra: toStr(arpPrincipal.numeroCompra),
-      ano_compra: anoCompra,
-      objeto: toStr(arpPrincipal.objeto),
-      status_ata: toStr(arpPrincipal.statusAta || 'ATIVO'),
-      data_vigencia_inicial: dataVigIniFinal,
-      data_vigencia_final: dataVigFimFinal,
-      data_ultima_atualizacao_api: agora,
-      numero_pregao: toStr(arpPrincipal.numeroCompra).includes('/') 
-        ? toStr(arpPrincipal.numeroCompra) 
-        : `${toStr(arpPrincipal.numeroCompra)}/${anoCompra}`,
-      data_vencimento: dataVigFimFinal ?? new Date().toISOString().slice(0, 10),
-      valor_total: valorTotal,
-      valor_empenhado: valorEmpenhado,
-    },
-    itens,
-    avisoSaldoIndisponivel,
-  }
+  const a = atas[0]
+  const numero = a.numeroCompra.split('/')[0]
+  return {compra:p.raw, lotes, catalogo, pregao:{
+    id_pncp_compra:p.raw,numero_pregao:numero+'/'+p.ano, objeto:a.objeto ?? '',
+    uasg_gerenciadora:a.codigoUnidadeGerenciadora,numero_compra:numero, ano_compra:Number(p.ano),
+    data_vigencia_final:atas.map(t=>t.dataVigenciaFinal.slice(0,10)).sort().reverse()[0],
+    numero_ata:atas.map(t=>t.numeroAtaRegistroPreco).join(', ')
+  }}
 }
 
-export async function buscarFornecedorVencedorItem(idCompra: string, numItem: number): Promise<{nome: string, cnpj: string} | null> {
-  const parsed = parsePncpId(idCompra)
-  if (!parsed) return null
-  
-  const url = `https://pncp.gov.br/api/pncp/v1/orgaos/${parsed.cnpj}/compras/${parsed.ano}/${parsed.numero}/itens/${numItem}/resultados`
-  
-  try {
-    const raw = await fetchJson<any[]>(url)
-    if (!raw || !Array.isArray(raw) || raw.length === 0) return null
-    
-    // Pegar o primeiro resultado não cancelado ou apenas o primeiro
-    const vencedor = raw.find(r => !r.dataCancelamento) || raw[0]
-    
-    if (vencedor && vencedor.nomeRazaoSocialFornecedor) {
-      // O CNPJ (niFornecedor) vem apenas com os números, formatar se necessário ou retornar bruto
-      let cnpj = toStr(vencedor.niFornecedor)
-      if (cnpj.length === 14) {
-        cnpj = `${cnpj.substring(0,2)}.${cnpj.substring(2,5)}.${cnpj.substring(5,8)}/${cnpj.substring(8,12)}-${cnpj.substring(12,14)}`
-      }
-      return {
-        nome: toStr(vencedor.nomeRazaoSocialFornecedor),
-        cnpj: cnpj
-      }
-    }
-  } catch (err) {
-    console.warn(`[ComprasGov] Sem resultado de fornecedor para o item ${numItem}:`, (err as Error).message)
-  }
-  return null
+export async function buscarFornecedorVencedorItem(id: string, num: number): Promise<Vencedor | null> {
+  const p = parsePncpId(id)
+  if (!p) return null
+  const url = 'https://pncp.gov.br/api/pncp/v1/orgaos/'+p.cnpj+'/compras/'+p.ano+'/'+p.numero+'/itens/'+num+'/resultados'
+  const resultados = extractResultado<Record<string,unknown>>(await fetchJson(url))
+    .filter(r => !r.dataCancelamento && !r.cancelado && !/cancel|revog|anulad/i.test(String(r.situacaoCompraItemResultadoNome)))
+  if (resultados.length !== 1) return null
+  const r = resultados[0]
+  const doc = limpar(r.niFornecedor)
+  if (doc.length!==14 || !r.nomeRazaoSocialFornecedor || (r.numeroItem && Number(r.numeroItem)!==num)) return null
+  const cnpj = doc.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+  return { nome: String(r.nomeRazaoSocialFornecedor), cnpj, valor: Number(r.valorUnitarioHomologado), quantidade: Number(r.quantidadeHomologada) }
 }

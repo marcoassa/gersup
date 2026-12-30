@@ -1,3 +1,4 @@
+import { podeComprar } from '@/lib/sincronizacaoAtas'
 import { useMemo, useState, useEffect, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import {
@@ -460,7 +461,7 @@ export default function Planejamento() {
 
     pregoes.forEach(p => {
       if (calcStatusPregao(p.data_vencimento) !== 'VENCIDO') {
-        ;(p.itens ?? []).forEach(i => {
+        ;(p.itens ?? []).filter(i => podeComprar(i)).forEach(i => {
           if (i.cd_comp_master) {
             pregaoSaldo.set(i.cd_comp_master, (pregaoSaldo.get(i.cd_comp_master) || 0) + safeNum(i.saldo_empenho))
             // Se houver preço unitário válido, armazena

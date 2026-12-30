@@ -1,3 +1,4 @@
+import { situacaoAta, podeComprar } from './sincronizacaoAtas'
 /**
  * GERSUP — Camada de API Supabase
  * Todas as queries ao banco ficam centralizadas aqui.
@@ -316,6 +317,7 @@ export async function searchItensGlobais(query: string, incluirVencidos: boolean
       descricao_tr,
       cd_comp_master,
       pregao_id,
+      id_pncp_ata, numero_ata, data_vigencia_inicial, data_vigencia_final, status_pncp,
       pregoes!inner (
         id,
         numero_pregao,
@@ -329,8 +331,7 @@ export async function searchItensGlobais(query: string, incluirVencidos: boolean
 
   let itens = data || []
   if (!incluirVencidos && itens.length > 0) {
-    const hojeStr = new Date().toISOString().split('T')[0]
-    itens = itens.filter((i: any) => !i.pregoes?.data_vencimento || i.pregoes.data_vencimento >= hojeStr)
+    itens = itens.filter(i => situacaoAta(i) === 'Vigente')
   }
 
   return {
@@ -1197,10 +1198,20 @@ export async function criarPedidoCompra(
   const fornMap = new Map<string, { nome: string | null; cnpj: string | null }>()
 
   if (idsPregão.length > 0) {
-    const { data: itensPregao } = await supabase
+    const { data: itensPregao, error: erroAta } = await supabase
       .from('itens_pregao')
-      .select('id, fornecedor_nome, fornecedor_cnpj')
+      .select('id, fornecedor_nome, fornecedor_cnpj, id_pncp_ata, numero_ata, status_pncp, data_vigencia_inicial, data_vigencia_final, valor_unitario, saldo_empenho')
       .in('id', idsPregão)
+    if (erroAta || !itensPregao || itensPregao.length !== new Set(idsPregão).size || itensPregao.some(i => !podeComprar(i))) {
+      return { data: null, error: erroAta?.message || 'Há item sem ata vigente, preço ou saldo. Atualize o carrinho.' }
+    }
+    for (const ip of itensPregao) {
+      const vinculados = itens.filter(x=>x.item.item_pregao_id===ip.id)
+      const solicitado = vinculados.reduce((total,x)=>total + Number(x.item.qtd),0)
+      if (solicitado>Number(ip.saldo_empenho) || vinculados.some(x=> Number(x.item.valor_unitario)!==Number(ip.valor_unitario))) {
+        return { data: null, error: 'Saldo insuficiente ou preço alterado. Confira os itens do carrinho.' }
+      }
+    }
     ;(itensPregao ?? []).forEach(ip => {
       fornMap.set(ip.id, { nome: ip.fornecedor_nome, cnpj: ip.fornecedor_cnpj })
     })
@@ -1540,4 +1551,3 @@ export async function recalcularSaldosPregaoDePedidos(pregaoIdFiltro?: string): 
     return { data: null, error: err.message ?? 'Erro ao recalcular saldos' }
   }
 }
-

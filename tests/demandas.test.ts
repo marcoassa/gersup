@@ -43,8 +43,8 @@ test('fontes rejeitam URLs executáveis e referências locais', () => {
  assert.equal(safeLink('https://drive.google.com/file/d/example/view'), 'https://drive.google.com/file/d/example/view')
 })
 
-test('seis situações e vigência expirada deixam de indicar pregão disponível', () => {
- assert.equal(Object.keys(ESTADOS).length, 6)
+test('sete situações e vigência expirada deixam de indicar pregão disponível', () => {
+ assert.equal(Object.keys(ESTADOS).length, 7)
  const d: Demanda = { ...demanda, pregao_vigencia: 'SIM', pregoes_vigentes: [{ pregao: '90001/2026', item: '1', vigencia_final: '2027-01-01' }] }
  assert.equal(vigenciaEfetiva(d, '2027-01-01'), 'SIM')
  assert.equal(vigenciaEfetiva(d, '2027-01-02'), 'NAO')
@@ -79,7 +79,7 @@ test('sem consulta não vira saldo zerado e situação incerta tem filtro própr
 
 import { ACOMPANHAMENTO, acompanhamento, classificarDemanda, type SituacaoAcompanhamento } from '../src/lib/demandasModel'
 
-test('seis situações são derivadas sem salvar campos gerados', () => {
+test('sete situações são derivadas sem salvar campos gerados', () => {
  const original = { ...demanda, pregoes_vigentes: [{ pregao: '1/2026', item:'1', vigencia_final:'2027-01-31' }] }
  for (const k of Object.keys(ACOMPANHAMENTO) as SituacaoAcompanhamento[]) {
   const d = classificarDemanda(original, k)
@@ -103,4 +103,26 @@ test('vencimento exige nova conferência sem inventar outra via', () => {
  assert.equal(d.estado_demanda,'PARCIALMENTE_ATENDIDA')
  assert.equal(acompanhamento(d,'2027-01-01'),'RECURSO')
  assert.equal(acompanhamento(d,'2027-01-02'),'PENDENTE')
+})
+
+test('discrepância exige evidência e mantém entrega, etapa e vínculo da ata', () => {
+ const original: Demanda = { ...demanda, etapa_compra: 'EMPENHADO', pregao_vigencia: 'SIM',
+  pregoes_vigentes: [{ pregao: '1/2026', item: '2', vigencia_final: '2099-01-31' }] }
+ assert.equal(acompanhamento(original), 'PENDENTE')
+ const d = classificarDemanda(original, 'DISCREPANCIA')
+ assert.equal(acompanhamento(d), 'DISCREPANCIA')
+ assert.deepEqual(d, { ...original, estado_demanda: 'DISCREPANCIA_RECEBIMENTO' })
+ assert.match(validarDemanda({ ...d, evidencia_entrega: '  ' })!, /discrepância/)
+ assert.equal(validarDemanda({ ...d, evidencia_entrega: 'Lote recebido com avaria.' }), null)
+ assert.equal(camposEditaveis(d).estado_demanda, 'DISCREPANCIA_RECEBIMENTO')
+})
+test('a ocorrência explícita prevalece sobre entrega e vigência até reclassificação', () => {
+ const d = classificarDemanda({ ...demanda, entrega: 'ENTREGUE', etapa_compra: 'EMPENHADO',
+  evidencia_entrega: 'Lote recebido sob conferência.', pregao_vigencia: 'NAO' }, 'DISCREPANCIA')
+ assert.equal(acompanhamento(d), 'DISCREPANCIA')
+ assert.equal(d.entrega, 'ENTREGUE')
+ assert.equal(acompanhamento(classificarDemanda(d, 'DISTRIBUICAO')), 'DISTRIBUICAO')
+ assert.equal(acompanhamento(classificarDemanda(d, 'ENCERRADA')), 'ENCERRADA')
+ assert.equal(acompanhamento({ ...d, entrega: 'PARCIAL' }), 'DISCREPANCIA')
+ assert.equal(acompanhamento({ ...d, estado_demanda: 'ABERTA', entrega: 'A_VERIFICAR' }), 'PENDENTE')
 })

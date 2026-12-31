@@ -1,4 +1,4 @@
-export const ESTADOS = { ABERTA: 'Em aberto', AGUARDANDO_PREGAO: 'Aguardando pregão', AGUARDANDO_RECURSO: 'Aguardando recurso', EMPENHADO_AGUARDANDO_ENTREGA: 'Empenhado, aguardando entrega', PARCIALMENTE_ATENDIDA: 'Parcialmente atendida', ATENDIDA: 'Atendida' }
+export const ESTADOS = { ABERTA: 'Em aberto', AGUARDANDO_PREGAO: 'Aguardando pregão', AGUARDANDO_RECURSO: 'Aguardando recurso', EMPENHADO_AGUARDANDO_ENTREGA: 'Empenhado, aguardando entrega', DISCREPANCIA_RECEBIMENTO: 'Recebimento com discrepância', PARCIALMENTE_ATENDIDA: 'Parcialmente atendida', ATENDIDA: 'Atendida' }
 export const ETAPAS = { A_VERIFICAR: 'A verificar', SEM_VIA: 'Sem via definida', ESPECIFICACAO: 'Aguardando especificação', PREGAO: 'Aguardando pregão', RECURSO: 'Aguardando recurso', EM_ELABORACAO: 'Pedido em elaboração', PEDIDO_FINALIZADO: 'Pedido finalizado', EMPENHADO: 'Empenhado' }
 export const ENTREGAS = { A_VERIFICAR: 'A verificar', NAO_ENTREGUE: 'Não entregue (confirmado)', PARCIAL: 'Parcial', ENTREGUE: 'Entregue' }
 export const PRIORIDADES = { A_DEFINIR: 'A definir', NORMAL: 'Normal', ALTA: 'Alta', URGENTE: 'Urgente' }
@@ -37,6 +37,7 @@ export function validarDemanda(d: Demanda): string | null {
  if (!(d.estado_demanda in ESTADOS)) return 'Selecione uma situação válida.'
  if (d.pregao_vigencia === 'SIM' && (!(d.pregoes_vigentes || []).length || d.pregoes_vigentes.some(r => !r.pregao.trim() || !r.item.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(r.vigencia_final) || r.vigencia_final < hojeLocal()))) return 'Informe pregão, item e uma data de vigência válida para cada referência.'
  if (!d.descricao.trim()) return 'Informe a descrição.'
+ if (d.estado_demanda === 'DISCREPANCIA_RECEBIMENTO' && !d.evidencia_entrega.trim()) return 'Informe a evidência da discrepância no recebimento.'
  if (d.entrega !== 'A_VERIFICAR' && !d.evidencia_entrega.trim()) return 'Informe a evidência da situação de entrega.'
  if (['ATENDIDA', 'PARCIALMENTE_ATENDIDA'].includes(d.estado_demanda) && !d.justificativa.trim()) return 'Informe a evidência do atendimento integral ou parcial.'
 
@@ -60,6 +61,7 @@ export const ACOMPANHAMENTO = {
  HOMOLOGACAO: 'Sem ata vigente, aguardando homologação de ata',
  PROCESSO: 'Sem ata vigente, necessita processo de aquisição',
  RECEBIMENTO: 'Empenhado, aguardando entrega',
+ DISCREPANCIA: 'Discrepância no recebimento, aguardando solução',
  DISTRIBUICAO: 'Entregue, aguardando distribuição',
  ENCERRADA: 'Encerrada',
 } as const
@@ -70,6 +72,7 @@ export const FILTRO_ACOMPANHAMENTO = { ...ACOMPANHAMENTO, PENDENTE: 'Sem classif
 export function acompanhamento(d: Demanda, hoje = hojeLocal()): keyof typeof FILTRO_ACOMPANHAMENTO {
  const { estado_demanda: estado, etapa_compra: etapa, entrega } = d
  if (estado === 'ATENDIDA') return 'ENCERRADA'
+ if (estado === 'DISCREPANCIA_RECEBIMENTO') return 'DISCREPANCIA'
  if (entrega === 'ENTREGUE' && etapa === 'EMPENHADO' && (estado === 'ABERTA' || estado === 'EMPENHADO_AGUARDANDO_ENTREGA')) return 'DISTRIBUICAO'
  if (estado === 'EMPENHADO_AGUARDANDO_ENTREGA' && entrega !== 'ENTREGUE') return 'RECEBIMENTO'
  if (vigenciaEfetiva(d, hoje) === 'SIM' && (estado === 'AGUARDANDO_RECURSO' || (estado === 'PARCIALMENTE_ATENDIDA' && etapa === 'RECURSO'))) return 'RECURSO'
@@ -87,6 +90,7 @@ export function classificarDemanda(d: Demanda, alvo: SituacaoAcompanhamento): De
   case 'HOMOLOGACAO':
   case 'PROCESSO': return { ...d, estado_demanda: 'AGUARDANDO_PREGAO', etapa_compra: alvo === 'HOMOLOGACAO' ? 'PREGAO' : 'SEM_VIA', pregao_vigencia: 'NAO' }
   case 'RECEBIMENTO': return { ...d, estado_demanda: 'EMPENHADO_AGUARDANDO_ENTREGA', etapa_compra: 'EMPENHADO' }
+  case 'DISCREPANCIA': return { ...d, estado_demanda: 'DISCREPANCIA_RECEBIMENTO' }
   case 'DISTRIBUICAO': return { ...d, estado_demanda: 'ABERTA', etapa_compra: 'EMPENHADO', entrega: 'ENTREGUE' }
   case 'ENCERRADA': return { ...d, estado_demanda: 'ATENDIDA' }
  }

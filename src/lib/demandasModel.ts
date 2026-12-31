@@ -54,3 +54,40 @@ export function camposEditaveis(d: Demanda) {
  const { grupo, quantidade_atual, pregao_vigencia, pregoes_vigentes, descricao, requisitante, cm, pn, mpn, estado_demanda, etapa_compra, entrega, evidencia_entrega, prioridade, data_necessidade, responsavel, proxima_acao, observacoes, pendencias, revisao, justificativa } = d
  return { grupo, quantidade_atual, pregao_vigencia, pregoes_vigentes, descricao, requisitante, cm, pn, mpn, estado_demanda, etapa_compra, entrega, evidencia_entrega, prioridade, data_necessidade: data_necessidade || null, responsavel, proxima_acao, observacoes, pendencias, revisao: pendencias.trim() ? 'PENDENTE' : revisao, justificativa, estoque_master: d.estoque_master?.trim() || null }
 }
+
+export const ACOMPANHAMENTO = {
+ RECURSO: 'Com ata vigente, aguardando recursos',
+ HOMOLOGACAO: 'Sem ata vigente, aguardando homologação de ata',
+ PROCESSO: 'Sem ata vigente, necessita processo de aquisição',
+ RECEBIMENTO: 'Empenhado, aguardando entrega',
+ DISTRIBUICAO: 'Entregue, aguardando distribuição',
+ ENCERRADA: 'Encerrada',
+} as const
+export type SituacaoAcompanhamento = keyof typeof ACOMPANHAMENTO
+export const FILTRO_ACOMPANHAMENTO = { ...ACOMPANHAMENTO, PENDENTE: 'Sem classificação' }
+
+// A data corrente é conferida na tela mesmo antes da próxima atualização das atas.
+export function acompanhamento(d: Demanda, hoje = hojeLocal()): keyof typeof FILTRO_ACOMPANHAMENTO {
+ const { estado_demanda: estado, etapa_compra: etapa, entrega } = d
+ if (estado === 'ATENDIDA') return 'ENCERRADA'
+ if (entrega === 'ENTREGUE' && etapa === 'EMPENHADO' && (estado === 'ABERTA' || estado === 'EMPENHADO_AGUARDANDO_ENTREGA')) return 'DISTRIBUICAO'
+ if (estado === 'EMPENHADO_AGUARDANDO_ENTREGA' && entrega !== 'ENTREGUE') return 'RECEBIMENTO'
+ if (vigenciaEfetiva(d, hoje) === 'SIM' && (estado === 'AGUARDANDO_RECURSO' || (estado === 'PARCIALMENTE_ATENDIDA' && etapa === 'RECURSO'))) return 'RECURSO'
+ if (d.pregao_vigencia === 'NAO' && estado === 'AGUARDANDO_PREGAO') {
+  if (etapa === 'PREGAO') return 'HOMOLOGACAO'
+  if (etapa === 'SEM_VIA') return 'PROCESSO'
+ }
+ return 'PENDENTE'
+}
+
+// Preenche o formulário, sem gravar e sem baixar o pedido ou alterar o estoque.
+export function classificarDemanda(d: Demanda, alvo: SituacaoAcompanhamento): Demanda {
+ switch (alvo) {
+  case 'RECURSO': return { ...d, estado_demanda: d.estado_demanda === 'PARCIALMENTE_ATENDIDA' ? d.estado_demanda : 'AGUARDANDO_RECURSO', etapa_compra: 'RECURSO', pregao_vigencia: 'SIM', pregoes_vigentes: d.pregoes_vigentes.length ? d.pregoes_vigentes : [{ pregao: '', item: '', vigencia_final: '' }] }
+  case 'HOMOLOGACAO':
+  case 'PROCESSO': return { ...d, estado_demanda: 'AGUARDANDO_PREGAO', etapa_compra: alvo === 'HOMOLOGACAO' ? 'PREGAO' : 'SEM_VIA', pregao_vigencia: 'NAO' }
+  case 'RECEBIMENTO': return { ...d, estado_demanda: 'EMPENHADO_AGUARDANDO_ENTREGA', etapa_compra: 'EMPENHADO' }
+  case 'DISTRIBUICAO': return { ...d, estado_demanda: 'ABERTA', etapa_compra: 'EMPENHADO', entrega: 'ENTREGUE' }
+  case 'ENCERRADA': return { ...d, estado_demanda: 'ATENDIDA' }
+ }
+}

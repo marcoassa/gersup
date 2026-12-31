@@ -76,3 +76,31 @@ test('sem consulta não vira saldo zerado e situação incerta tem filtro própr
  assert.equal(correspondeSaldo({...saldo,situacao:'COM'},'COM'),true)
  assert.equal(correspondeSaldo(undefined,''),true)
 })
+
+import { ACOMPANHAMENTO, acompanhamento, classificarDemanda, type SituacaoAcompanhamento } from '../src/lib/demandasModel'
+
+test('seis situações são derivadas sem salvar campos gerados', () => {
+ const original = { ...demanda, pregoes_vigentes: [{ pregao: '1/2026', item:'1', vigencia_final:'2027-01-31' }] }
+ for (const k of Object.keys(ACOMPANHAMENTO) as SituacaoAcompanhamento[]) {
+  const d = classificarDemanda(original, k)
+  assert.equal(acompanhamento(d,'2027-01-30'),k)
+  assert.equal('situacao_acompanhamento' in camposEditaveis(d),false)
+  assert.deepEqual(d.pregoes_vigentes,original.pregoes_vigentes)
+ }
+ assert.equal(acompanhamento(original),'PENDENTE')
+})
+test('falta de via não implica homologação em curso e entrega exige comprovação', () => {
+ assert.equal(acompanhamento({...demanda, estado_demanda:'AGUARDANDO_PREGAO', pregao_vigencia:'NAO'}),'PENDENTE')
+ assert.ok(validarDemanda(classificarDemanda(demanda,'DISTRIBUICAO')))
+ assert.ok(validarDemanda(classificarDemanda(demanda,'ENCERRADA')))
+ assert.ok(validarDemanda(classificarDemanda(demanda,'RECURSO')))
+ const d = classificarDemanda({...demanda, entrega:'PARCIAL', evidencia_entrega:'NF inicial'},'RECEBIMENTO')
+ assert.equal(d.entrega,'PARCIAL')
+ assert.equal(acompanhamento(d),'RECEBIMENTO')
+})
+test('vencimento exige nova conferência sem inventar outra via', () => {
+ const d = classificarDemanda({...demanda, estado_demanda:'PARCIALMENTE_ATENDIDA', entrega:'PARCIAL', pregoes_vigentes:[{pregao:'1',item:'1',vigencia_final:'2027-01-01'}]},'RECURSO')
+ assert.equal(d.estado_demanda,'PARCIALMENTE_ATENDIDA')
+ assert.equal(acompanhamento(d,'2027-01-01'),'RECURSO')
+ assert.equal(acompanhamento(d,'2027-01-02'),'PENDENTE')
+})

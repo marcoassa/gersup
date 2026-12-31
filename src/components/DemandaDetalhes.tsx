@@ -4,7 +4,7 @@ import SaldoDemanda from './SaldoDemanda'
 import type { Saldo } from '@/lib/estoqueDemandas'
 import { X, Save, Plus, AlertTriangle } from 'lucide-react'
 import { buscarEstoque, detalheDemanda, opcoesCompra, salvarAtendimento, salvarDemanda } from '@/lib/demandas'
-import { ESTADOS, VIGENCIAS, PRIORIDADES, registros, safeLink, texto } from '@/lib/demandasModel'
+import { ACOMPANHAMENTO, FILTRO_ACOMPANHAMENTO, acompanhamento, classificarDemanda, ENTREGAS, type SituacaoAcompanhamento, ESTADOS, VIGENCIAS, PRIORIDADES, registros, safeLink, texto } from '@/lib/demandasModel'
 import type { Atendimento, AtendimentoInput, Demanda, Historico, Registro } from '@/lib/demandasModel'
 
 const message = (e: unknown) => e instanceof Error ? e.message : texto((e as Registro)?.message) || 'Não foi possível concluir a operação.'
@@ -65,6 +65,16 @@ export default function DemandaDetalhes({ demanda, saldo, all, onClose, onSaved 
  async function reloadDetails() { try { setRelated(await detalheDemanda(d.id)) } catch (e) { setError(message(e)) } }
  const change = (key: keyof Demanda, value: unknown) => { setD(old => ({ ...old, [key]: value })); setDirty(true); setNotice('') }
  async function save(e: FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { const saved = await salvarDemanda(d); setD(saved); setDirty(false); onSaved(saved); setNotice('Alterações salvas.'); await reloadDetails() } catch (e) { setError(message(e)) } finally { setBusy(false) } }
+ function aplicarSituacao(alvo: SituacaoAcompanhamento) {
+  if (alvo === 'RECEBIMENTO' && d.entrega === 'ENTREGUE') { setError('O recebimento já está registrado. Confira primeiro a entrega e sua evidência.'); return }
+  if (alvo === 'DISTRIBUICAO' && d.entrega !== 'ENTREGUE' && d.evidencia_entrega.trim()) {
+   setError('Atualize a entrega e a evidência da nova remessa antes de marcar distribuição.'); return
+  }
+  setD(classificarDemanda(d, alvo))
+  setDirty(true)
+  setError('')
+  setNotice('Confira os campos antes de salvar. A classificação não altera pedidos nem movimenta o estoque.')
+ }
  const sameKey = all.filter(r => r.id !== d.id && d.dados_origem.chave_consulta && r.dados_origem.chave_consulta === d.dados_origem.chave_consulta)
  return <dialog ref={dialog} onCancel={e => { e.preventDefault(); close() }} className="bg-surface-900 text-white rounded-xl border border-surface-500 p-0 w-[min(1200px,96vw)] max-h-[94vh] backdrop:bg-black/70">
   <div className="sticky top-0 z-10 p-5 bg-surface-800 border-b border-surface-600 flex gap-4 items-start"><div className="flex-1 min-w-0"><p className="text-xs text-primary-300">{d.codigo} · {d.grupo}</p><h2 className="text-xl mt-1 break-words">{d.descricao}</h2><p className="text-sm mt-2">Fonte: {d.situacao_fonte} · Situação: {ESTADOS[d.estado_demanda]}</p></div><button aria-label="Fechar detalhes" className="btn-secondary" onClick={close} disabled={busy}><X size={18} /></button></div>
@@ -81,6 +91,13 @@ export default function DemandaDetalhes({ demanda, saldo, all, onClose, onSaved 
     <div className="grid md:grid-cols-2 gap-4"><Field label="Requisitante / OM / oficina"><input className="input" value={d.requisitante} onChange={e => change('requisitante', e.target.value)} /></Field><Field label="Quantidade e unidade"><input className="input" value={d.quantidade_atual} onChange={e => change('quantidade_atual',e.target.value)} /></Field><Field label="Origem / grupo"><input className="input" value={d.grupo} onChange={e => change('grupo',e.target.value)} /></Field></div>
     <div className="grid md:grid-cols-3 gap-4">{(['cm','pn','mpn'] as const).map(key => <Field key={key} label={key.toUpperCase()}><input className="input" value={d[key]} onChange={e => change(key, e.target.value)} /></Field>)}</div>
     <p className="text-xs text-surface-300">Correções ficam no histórico. As referências originais permanecem em “Fontes e candidatos”. Não equiparar variantes automaticamente.</p>
+    <div className="rounded-lg border border-surface-600 p-4 space-y-3">
+     <p className="font-semibold">Acompanhamento · {FILTRO_ACOMPANHAMENTO[acompanhamento(d)]}</p>
+     <Select label="Classificar como" value="" options={{'': 'Escolha uma situação para preencher o formulário', ...ACOMPANHAMENTO}} onChange={v => { if (v) aplicarSituacao(v as SituacaoAcompanhamento) }} />
+     <p className="text-xs text-surface-300">Só indique homologação com processo identificado. Registre a referência nas observações. Para distribuição, informe a evidência da entrega. Para encerrar, justifique o atendimento.</p>
+     <Select label="Entrega" value={d.entrega} options={ENTREGAS} onChange={v => change('entrega', v)} />
+     {(d.entrega !== 'A_VERIFICAR' || d.evidencia_entrega) && <Field label="Evidência da entrega"><textarea className="input" value={d.evidencia_entrega} required={d.entrega !== 'A_VERIFICAR'} onChange={e => change('evidencia_entrega', e.target.value)} /></Field>}
+    </div>
     <Select label="Situação da demanda" value={d.estado_demanda} options={ESTADOS} onChange={v => change('estado_demanda', v)} />
     <p className="text-xs text-surface-300">Em aberto: pregão e recurso ainda não confirmados. Aguardando pregão: não há pregão para compra. Aguardando recurso: há pregão, falta recurso. Empenhado: aguarda entrega. Parcialmente atendida: parte entregue. Atendida: atendimento integral e encerramento.</p>
     <Select label="Pregão em vigência" value={d.pregao_vigencia} options={VIGENCIAS} onChange={v => { setD(old => ({ ...old, pregao_vigencia: v as Demanda['pregao_vigencia'], pregoes_vigentes: v === 'SIM' && !old.pregoes_vigentes.length ? [{ pregao: '', item: '', vigencia_final: '' }] : old.pregoes_vigentes })); setDirty(true) }} />

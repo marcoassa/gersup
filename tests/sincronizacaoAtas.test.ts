@@ -107,6 +107,36 @@ function ataComResultado() {
   return {q,linha}
 }
 const ativo = {cnpj,nome:'Atual',valor:55,quantidade:25,cancelados:[{cnpj:'20000000000002',valor:41.09}]}
+test('troca segue a quantidade do item corroborada pelo PNCP sem transferir empenhos',()=>{
+  const {q,linha}=ataComResultado()
+  Object.assign(linha,{quantidadeHomologadaItem:25,quantidadeHomologadaVencedor:30,quantidadeEmpenhada:0})
+  const i={...cadastro(1,24),fornecedor_cnpj:ativo.cancelados[0].cnpj,quantidade_empenhada:0,saldo_empenho:25}
+  const v=new Map([[1,ativo]])
+  const plano=preparar(q,[i] as any,v,false)
+  assert.equal(plano.bloqueios.length,0)
+  assert.deepEqual(plano.linhas[0].confirmacao,{cnpj,valor:55,quantidade:25})
+  assert.equal(plano.linhas[0].saldo_empenho,undefined)
+  assert.equal(preparar(q,[{...i,quantidade_empenhada:8,saldo_empenho:17}] as any,v,false).linhas.length,0)
+  assert.equal(preparar(q,[i] as any,new Map([[1,{...ativo,quantidade:28}]]),false).linhas.length,0)
+})
+test('importação e baixa usam a mesma quantidade oficial e não ampliam o saldo',()=>{
+  const {q,linha}=ataComResultado()
+  Object.assign(linha,{quantidadeHomologadaItem:25,quantidadeHomologadaVencedor:30,quantidadeEmpenhada:6})
+  const v=new Map([[1,ativo]])
+  const novo=preparar(q,[],v,true).linhas[0]
+  assert.equal(novo.quantidade_licitada,25)
+  assert.equal(novo.saldo_empenho,19)
+  const i={...cadastro(1,26),valor_unitario:55}
+  const atualizar=(resultado: Map<number,typeof ativo>)=>preparar(q,[i] as any,resultado,false).linhas[0]
+  assert.equal(atualizar(v).saldo_empenho,19)
+  assert.equal(atualizar(new Map()).saldo_empenho,undefined)
+  const inconclusivo=new Map([[1,{...ativo,quantidade:28}]])
+  assert.equal(atualizar(inconclusivo).saldo_empenho,undefined)
+  assert.throws(()=>preparar(q,[],inconclusivo,true),/Importação incompleta/)
+  Object.assign(linha,{quantidadeHomologadaItem:30,quantidadeHomologadaVencedor:25})
+  assert.equal(atualizar(v).saldo_empenho,19)
+})
+
 test('cadastro parcial usa também o prazo da ata sem vínculo e distingue erro de lista vazia',()=>{
   const q=consulta()
   q.lotes[1].erro='Tempo excedido'

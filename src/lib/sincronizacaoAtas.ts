@@ -53,6 +53,22 @@ const positivo = (n: unknown) => Number.isFinite(Number(n)) && Number(n) > 0
 const semVencedor = (s: string) => /cancel|desert|fracass|revog|anulad/i.test(s)
 const chave = (s: string) => s?.replace(/^0+/, '')
 
+export function quantidadesDivergem(linha: ItemArpDTO) {
+  return linha.quantidadeHomologadaItem != null && linha.quantidadeHomologadaVencedor != null &&
+    Number(linha.quantidadeHomologadaItem) !== Number(linha.quantidadeHomologadaVencedor)
+}
+
+// Em substituições, o campo do vencedor pode superar o quantitativo registrado.
+// Se os campos divergem, só aceitar o que o PNCP confirmou para o mesmo CNPJ.
+function quantidadeAta(linha: ItemArpDTO | undefined, vencedor: Vencedor | undefined) {
+  if (!linha) return NaN
+  const item = Number(linha.quantidadeHomologadaItem ?? linha.quantidadeHomologadaVencedor)
+  if (!quantidadesDivergem(linha)) return item
+  if (!vencedor || !positivo(vencedor.quantidade)) return NaN
+  if (item === vencedor.quantidade) return item
+  return Number(linha.quantidadeHomologadaVencedor) === vencedor.quantidade ? vencedor.quantidade : NaN
+}
+
 export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: Map<number,Vencedor>, novo: boolean) {
   const { compra, lotes, catalogo } = consulta
   const avisos: string[] = []
@@ -144,9 +160,11 @@ export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: M
     const apenasSemCnpj = lista.length===1 && !lista[0].cnpj && lista[0].ata===confirmada
     const reativar = !!anterior && semVencedor(anterior.status_pncp ?? '')
     const troca = !!original && cnpj!==original
+    const item = valido?.linha
+    const qtd = quantidadeAta(item,vencedor)
     const dupla = !!(valido && vencedor && positivo(vencedor.valor) &&
       Number(valido.linha.valorUnitario)===vencedor.valor && positivo(vencedor.quantidade) &&
-      Number(valido.linha.quantidadeHomologadaVencedor ?? valido.linha.quantidadeHomologadaItem)===vencedor.quantidade)
+      qtd===vencedor.quantidade)
     if ((troca || reativar) && (!dupla || (troca && !!anterior?.fornecedor_id) || (troca && !vencedor?.cancelados?.some(r=>r.cnpj===original))
         || Number(anterior?.quantidade_empenhada)>0 || anterior?.data_reajuste ||
         Number(anterior?.quantidade_licitada)!==vencedor?.quantidade)) {
@@ -179,16 +197,18 @@ export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: M
     const vinculo = {numero_item:n, id_pncp_ata:ata.numeroControlePncpAta, numero_ata:ata.numeroAtaRegistroPreco,
       data_vigencia_inicial:ini, data_vigencia_final:fim, fornecedor_cnpj:troca ? vencedor?.cnpj : anterior?.fornecedor_cnpj || vencedor?.cnpj,
       fornecedor_nome:troca ? vencedor?.nome : anterior?.fornecedor_nome || vencedor?.nome, status_pncp:status}
-    const item = valido?.linha
     if (!anterior) {
       const preco = Number(item?.valorUnitario || vencedor?.valor)
-      const qtd = Number(item?.quantidadeHomologadaVencedor ?? item?.quantidadeHomologadaItem ?? vencedor?.quantidade)
-      if (!positivo(preco) || !positivo(qtd)) { avisos.push('Item '+n+' sem preço ou quantidade confirmados.'); continue }
+      const inicial = item?.quantidadeHomologadaItem == null && item?.quantidadeHomologadaVencedor == null
+        ? Number(vencedor?.quantidade) : qtd
+      if (!positivo(preco) || !positivo(inicial) || (vencedor && inicial!==vencedor.quantidade)) {
+        avisos.push('Item '+n+' sem preço ou quantidade confirmados.'); continue
+      }
       const usada = Number(item?.quantidadeEmpenhada)
-      const temSaldo = Number.isFinite(usada) && usada>=0 && usada<=qtd && item?.quantidadeEmpenhada!=null
+      const temSaldo = Number.isFinite(usada) && usada>=0 && usada<=inicial && item?.quantidadeEmpenhada!=null
       if (!temSaldo) avisos.push('Item '+n+' sem saldo informado. Conferir antes de comprar.')
       linhas.push({...vinculo,descricao:c.descricao,unidade:c.unidadeMedida || 'UN',valor_unitario:preco,
-        quantidade_licitada:qtd,quantidade_empenhada:temSaldo?usada:0,saldo_empenho:temSaldo?qtd-usada:0})
+        quantidade_licitada:inicial,quantidade_empenhada:temSaldo?usada:0,saldo_empenho:temSaldo?inicial-usada:0})
       continue
     }
     if (troca) mudancas.add('Item '+n+' • fornecedor alterado para '+vencedor?.nome)
@@ -207,11 +227,11 @@ export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: M
     else if (positivo(item?.valorUnitario) && Number(item?.valorUnitario)!==Number(anterior.valor_unitario))
       pendente(n, 'Preço local R$ '+anterior.valor_unitario+' diverge da ata (R$ '+item?.valorUnitario+'). Conferir antes da compra.')
     const usada = Number(item?.quantidadeEmpenhada)
-    const qtd = Number(item?.quantidadeHomologadaVencedor ?? item?.quantidadeHomologadaItem)
     const saldo = Number(anterior.saldo_empenho)
     const delta = usada - Number(anterior.quantidade_empenhada)
     // Só baixar consumo adicional para o mesmo vínculo quando os saldos são comparáveis.
-    const baixar = confirmada===ata && Number.isFinite(delta) && delta>0 && delta<=saldo && qtd===Number(anterior.quantidade_licitada) && usada<=qtd
+    const baixar = confirmada===ata && Number.isFinite(delta) && delta>0 && delta<=saldo &&
+      qtd===Number(anterior.quantidade_licitada) && (!vencedor || qtd===vencedor.quantidade) && usada<=qtd
     if (baixar) mudancas.add('Item '+n+' • saldo '+saldo+' → '+(saldo-delta))
     else if (item && (positivo(qtd) && qtd!==Number(anterior.quantidade_licitada) || item.quantidadeEmpenhada!=null && delta!==0))
       avisos.push('Item '+n+' com quantidade divergente. Saldo preservado.')

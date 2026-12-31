@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 import { buscarFornecedorVencedorItem, type DadosPregaoPncp } from './comprasGovApi'
-import { limpar, preparar, type Vencedor } from './sincronizacaoAtas'
+import { limpar, preparar, quantidadesDivergem, type Vencedor } from './sincronizacaoAtas'
 import type { ApiResult } from './api'
 import type { ItemPregao } from '../types'
 
@@ -29,7 +29,10 @@ export async function upsertPregaoPncp(
       const n = Number(linha.numeroItem)
       const i = porItem.get(n)
       if (!i || linha.itemExcluido || linha.cancelado) continue
-      if (limpar(linha.niFornecedor)!==limpar(i.fornecedor_cnpj) ||
+      // Consultar o resultado antes de usar quantidades divergentes numa baixa ou troca de vínculo.
+      const precisaQuantidade = quantidadesDivergem(linha) && (i.bloqueio_ata ||
+        i.id_pncp_ata!==ata.numeroControlePncpAta || Number(linha.quantidadeEmpenhada)>Number(i.quantidade_empenhada))
+      if (precisaQuantidade || limpar(linha.niFornecedor)!==limpar(i.fornecedor_cnpj) ||
           (i.id_pncp_ata && i.id_pncp_ata!==ata.numeroControlePncpAta &&
            !dados.lotes.some(l=>l.ata.numeroControlePncpAta===i.id_pncp_ata)) ||
           Number(linha.valorUnitario)!==Number(i.valor_unitario) ||

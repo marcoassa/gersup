@@ -186,3 +186,33 @@ test('a correção de outros vínculos não libera o item pendente na consulta s
   assert.equal(reparado.linhas.length,1)
   assert.equal(reparado.bloqueios.length,0)
 })
+
+test('HTTP 429 aguarda a janela do Compras.gov e repete só a ata que faltou',async t=>{
+  const esperas:number[]=[]
+  const chamadas:number[]=[]
+  let agora = Date.now()
+  t.mock.method(Date,'now',()=>agora)
+  t.mock.method(globalThis,'setTimeout',(f:()=>void,ms:number)=>{
+    esperas.push(ms)
+    agora+=ms
+    queueMicrotask(f)
+  })
+  t.mock.method(globalThis,'fetch',async (url:string)=>{
+    if(url.includes('/modulo-arp/')){
+      const n=Number(new URL(url).searchParams.get('numeroControlePncpAta')!.split('-').pop())
+      chamadas.push(n)
+      if(n===26 && chamadas.length===2) return new Response(null,{status:429})
+      return Response.json({resultado:[{numeroItem:'00001'}],totalRegistros:1})
+    }
+    if(url.includes('/atas?')) return Response.json({data:[24,26].map(n=>({
+      numeroControlePNCP:ata(n).numeroControlePncpAta,numeroAtaRegistroPreco:n,anoAta:2026,
+      dataVigenciaInicio:'2026-02-03',dataVigenciaFim:'2028-02-03'
+    }))})
+    if(url.includes('/itens?')) return Response.json([item(1)])
+    return Response.json({numeroCompra:'90038',unidadeOrgao:{codigoUnidade:'160518'}})
+  })
+  const dados=await importarOuAtualizarPregaoPorPncp(compra)
+  assert.deepEqual(chamadas,[24,26,26])
+  assert.deepEqual(esperas,[60000])
+  assert.ok(dados.lotes.every(l=>!l.erro && l.itens.length===1))
+})

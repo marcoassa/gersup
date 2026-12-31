@@ -326,13 +326,19 @@ export async function buscarItensArp(arp: ArpDTO): Promise<ItemArpDTO[]> {
   throw new Error('Paginação de itens da ata incompleta')
 }
 
+// Espaçar os lotes, inclusive na passagem de um pregão ao seguinte.
+// HTTP 429 pausa a consulta inteira. Não trocar de origem para contornar o limite.
+let proximoLoteArp = 0
 async function consultarGrupo(atas:ArpDTO[]):Promise<LoteAta[]> {
   const mapa = new Map<string,RetornoAta>()
   let pendentes = atas
   for (let tentativa=0; tentativa<3 && pendentes.length; tentativa++) {
-    if (tentativa) await new Promise(r=>setTimeout(r,500*tentativa))
+    const limitado = pendentes.some(a=>/HTTP 429\b/.test(mapa.get(a.numeroControlePncpAta)?.erro ?? ''))
+    const espera = Math.max(proximoLoteArp-Date.now(), limitado ? 60000*tentativa : 500*tentativa)
+    if (espera>0) await new Promise(r=>setTimeout(r,espera))
+    if (import.meta.env?.PROD) proximoLoteArp = Date.now()+5200
     // Em produção a consulta autenticada evita as limitações de origem do navegador.
-    if (import.meta.env?.PROD && tentativa!==1) {
+    if (import.meta.env?.PROD && (tentativa!==1 || limitado)) {
       try {
         const retorno = await viaServidor(pendentes.map(a=>a.numeroControlePncpAta))
         for (const r of retorno) mapa.set(r.id,r)
@@ -345,6 +351,9 @@ async function consultarGrupo(atas:ArpDTO[]):Promise<LoteAta[]> {
         try { mapa.set(id,{id,itens:await buscarItensArp(ata)}) }
         catch(e) {mapa.set(id,{id,erro:(e as Error).message})}
       }))
+    }
+    if (pendentes.some(a=>/HTTP 429\b/.test(mapa.get(a.numeroControlePncpAta)?.erro ?? ''))) {
+      proximoLoteArp = Date.now()+60000
     }
     pendentes=pendentes.filter(a=>{
       const r=mapa.get(a.numeroControlePncpAta)

@@ -10,6 +10,27 @@ alter table public.pregoes
   add column if not exists relatorio_atas jsonb,
   add column if not exists erro_atas text;
 
+-- A tabela de empenhos é restrita. A verificação só é executada pelo gatilho,
+-- sem expor dados ou dar acesso direto à tabela na sessão de quem sincroniza.
+create schema if not exists gersup_interno;
+create or replace function gersup_interno.proteger_fornecedor_com_pedido()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from public.itens_pedido_compra where item_pregao_id=old.id)
+     or exists (select 1 from public.itens_pedido_empenho where item_pregao_id=old.id)
+  then raise exception 'Item % já possui pedidos. Revisar fornecedor',old.numero_item; end if;
+  return new;
+end $$;
+revoke all on function gersup_interno.proteger_fornecedor_com_pedido() from public,anon,authenticated;
+create or replace trigger proteger_fornecedor_com_pedido
+before update of fornecedor_cnpj on public.itens_pregao
+for each row when (
+  nullif(old.fornecedor_cnpj,'') is not null and
+  regexp_replace(old.fornecedor_cnpj,'[^0-9]','','g') is distinct from
+  regexp_replace(new.fornecedor_cnpj,'[^0-9]','','g')
+)
+execute function gersup_interno.proteger_fornecedor_com_pedido();
+
 create or replace function public.sincronizar_atas_pregao(
   cab jsonb, linhas jsonb, versao timestamptz, quantidade_anterior integer
 ) returns uuid
@@ -113,9 +134,6 @@ begin
       select * into strict i from public.itens_pregao where id=x.id and pregao_id=p.id and numero_item=x.numero_item;
       troca := nullif(i.fornecedor_cnpj,'') is not null and
         regexp_replace(i.fornecedor_cnpj,'[^0-9]','','g')<>regexp_replace(x.fornecedor_cnpj,'[^0-9]','','g');
-      if troca and (exists (select 1 from public.itens_pedido_compra where item_pregao_id=i.id)
-           or exists (select 1 from public.itens_pedido_empenho where item_pregao_id=i.id))
-        then raise exception 'Item % já possui pedidos. Revisar fornecedor', x.numero_item; end if;
       if troca or x.correcao is true or i.status_pncp ~* 'cancel|desert|fracass|revog|anulad' then
         if x.confirmacao->>'cnpj' is distinct from regexp_replace(x.fornecedor_cnpj,'[^0-9]','','g')
           or (x.confirmacao->>'valor')::numeric is distinct from coalesce(x.valor_unitario,i.valor_unitario)

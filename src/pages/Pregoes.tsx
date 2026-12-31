@@ -1,3 +1,4 @@
+import RelatorioAtas from '@/components/pregoes/RelatorioAtas'
 import { resumoAtas, situacaoAta } from '@/lib/sincronizacaoAtas'
 import { useMemo, useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -455,6 +456,7 @@ export default function Pregoes() {
           </div>
         </div>
 
+        <RelatorioAtas pregoes={cards}/>
         <div className="card overflow-hidden p-0">
           {loading ? (
             <div className="py-12">
@@ -471,7 +473,7 @@ export default function Pregoes() {
               </thead>
               <tbody>
                 {filtered.map(card => {
-                const atas = resumoAtas(card.itens ?? [])
+                const atas = resumoAtas(card.itens ?? [],undefined,card.atas_pncp)
                   const normQ = search.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
                   const itensCorrespondentes = search.trim().length >= 2 ? (card.itens || []).filter(i => {
                     const desc = (i.descricao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -554,6 +556,7 @@ export default function Pregoes() {
       {/* Modal atualizar todos */}
       {modalAtualizarTodosAberto && (
         <ModalAtualizarTodos
+          rotulos={Object.fromEntries(cards.map(c=>[c.id_pncp_compra,c.numero_pregao]))}
           idsParaAtualizar={idsParaAtualizar}
           onClose={() => setModalAtualizarTodosAberto(false)}
           onSuccess={() => {

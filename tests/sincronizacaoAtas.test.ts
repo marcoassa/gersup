@@ -38,7 +38,8 @@ test('não inventa vínculo quando a única ata cadastrada está associada a doi
   const r=plano(q,itens)
   assert.equal(r.linhas.length,1)
   assert.equal(r.linhas[0].numero_ata,'26/2026')
-  assert.equal(r.avisos.length,1)
+  assert.deepEqual(r.bloqueios.map(x=>x.numero_item),[2])
+  assert.ok(r.avisos.some(x=>x.includes('zero itens')))
 })
 test('dados parciais, repetidos, inválidos ou de outra compra não sobrescrevem o cadastro',()=>{
   const q=consulta()
@@ -96,4 +97,92 @@ test('queda do Compras.gov não troca ata nem preço pelo orçamento do edital',
   assert.equal(res.linhas[0].numero_ata,'26/2026')
   assert.equal(res.linhas[0].valor_unitario,undefined)
   assert.equal(dados.pregao.numero_pregao,'90038/2025')
+})
+
+function ataComResultado() {
+  const q=consulta()
+  const linha={numeroItem:'00001',numeroControlePncpCompra:compra,numeroControlePncpAta:ata(26).numeroControlePncpAta,
+    niFornecedor:cnpj,quantidadeHomologadaVencedor:25,quantidadeEmpenhada:3,valorUnitario:55}
+  q.lotes[1].itens.push(linha)
+  return {q,linha}
+}
+const ativo = {cnpj,nome:'Atual',valor:55,quantidade:25,cancelados:[{cnpj:'20000000000002',valor:41.09}]}
+test('cadastro parcial usa também o prazo da ata sem vínculo e distingue erro de lista vazia',()=>{
+  const q=consulta()
+  q.lotes[1].erro='Tempo excedido'
+  const r=plano(q,[cadastro(1,24)])
+  assert.equal(r.linhas[0].data_vigencia_final,'2027-02-03')
+  assert.equal(r.atas.map(a=>a.fim).sort().pop(),'2028-02-03')
+  assert.ok(r.avisos.some(a=>a.includes('Tempo excedido')))
+  assert.ok(r.avisos.some(a=>a.includes('zero itens')))
+})
+test('resultado cancelado só é substituído por preço corroborado no PNCP e na ata',()=>{
+  const {q}=ataComResultado()
+  const i={...cadastro(1,26),numero_ata:'',id_pncp_ata:''}
+  const r=preparar(q,[i] as any,new Map([[1,ativo]]),false)
+  assert.equal(r.linhas[0].valor_unitario,55)
+  assert.equal(r.linhas[0].saldo_empenho,undefined)
+  assert.equal(r.linhas[0].correcao,true)
+  assert.equal(r.linhas[0].numero_ata,'26/2026')
+  const divergente=preparar(q,[i] as any,new Map([[1,{...ativo,valor:54}]]),false)
+  assert.equal(divergente.linhas[0].valor_unitario,undefined)
+  assert.equal(divergente.bloqueios.length,1)
+  assert.ok(!podeComprar({...cadastro(1,26),bloqueio_ata:'Conferir'} as any,'2026-04-01'))
+})
+test('troca confirmada não transfere o consumo de fornecedor anterior',()=>{
+  const {q}=ataComResultado()
+  const i={...cadastro(1,24),fornecedor_cnpj:ativo.cancelados[0].cnpj}
+  const vencedores=new Map([[1,ativo]])
+  assert.equal(preparar(q,[i] as any,vencedores,false).linhas.length,0)
+  const r=preparar(q,[{...i,quantidade_empenhada:0,saldo_empenho:25}] as any,vencedores,false)
+  assert.equal(r.linhas[0].fornecedor_cnpj,cnpj)
+  assert.equal(r.linhas[0].valor_unitario,55)
+})
+test('fracasso posterior bloqueia novas compras sem excluir o item nem zerar saldo',()=>{
+  const q=consulta()
+  q.catalogo[0].situacaoCompraItemNome='Fracassado'
+  const r=plano(q)
+  assert.equal(r.linhas[0].encerrar,true)
+  assert.equal(r.linhas[0].id,'id1')
+  assert.equal(r.linhas[0].saldo_empenho,undefined)
+  assert.equal(r.linhas[0].valor_unitario,undefined)
+})
+test('item excluído da ata nunca reaproveita o vínculo anterior',()=>{
+  const {q,linha}=ataComResultado()
+  linha.itemExcluido=true
+  const r=plano(q)
+  assert.equal(r.linhas.length,0)
+  assert.equal(r.bloqueios[0].numero_item,1)
+})
+test('recupera indisponibilidade transitória sem repetir consultas bem-sucedidas',async t=>{
+  const chamadas:number[]=[]
+  t.mock.method(globalThis,'fetch',async (url:string)=>{
+    if(url.includes('/modulo-arp/')){
+      const ataId=Number(new URL(url).searchParams.get('numeroControlePncpAta')!.split('-').pop())
+      chamadas.push(ataId)
+      if(ataId===26 && chamadas.length===2) return new Response(null,{status:503})
+      return Response.json({resultado:[{numeroItem:'00001'}],totalRegistros:1})
+    }
+    if(url.includes('/atas?')) return Response.json({data:[24,26].map(n=>({
+      numeroControlePNCP:ata(n).numeroControlePncpAta,numeroAtaRegistroPreco:n,anoAta:2026,
+      dataVigenciaInicio:'2026-02-03',dataVigenciaFim:'2028-02-03'
+    }))})
+    if(url.includes('/itens?')) return Response.json([item(1)])
+    return Response.json({numeroCompra:'90038',unidadeOrgao:{codigoUnidade:'160518'}})
+  })
+  const dados=await importarOuAtualizarPregaoPorPncp(compra)
+  assert.deepEqual(chamadas,[24,26,26])
+  assert.ok(dados.lotes.every(l=>!l.erro && l.itens.length===1))
+})
+
+test('a correção de outros vínculos não libera o item pendente na consulta seguinte',()=>{
+  const q=consulta()
+  const pendente={...cadastro(1,24),bloqueio_ata:'CNPJ divergente'}
+  const r=plano(q,[pendente])
+  assert.equal(r.linhas.length,0)
+  assert.equal(r.bloqueios[0].motivo,pendente.bloqueio_ata)
+  q.lotes[0].itens.push({numeroItem:1,numeroControlePncpAta:ata(24).numeroControlePncpAta,niFornecedor:cnpj})
+  const reparado=plano(q,[pendente])
+  assert.equal(reparado.linhas.length,1)
+  assert.equal(reparado.bloqueios.length,0)
 })

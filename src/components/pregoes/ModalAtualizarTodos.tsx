@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect } from 'react'
 import { X, CheckCircle2, AlertCircle, Loader2, RefreshCw, Play, StopCircle } from 'lucide-react'
 import { importarOuAtualizarPregaoPorPncp } from '@/lib/comprasGovApi'
-import { upsertPregaoPncp } from '@/lib/upsertPregao'
+import { registrarErroAtas, upsertPregaoPncp } from '@/lib/upsertPregao'
 
 interface Props {
+  rotulos: Record<string,string>
   idsParaAtualizar: string[]
   onClose: () => void
   onSuccess: () => void
@@ -19,7 +20,7 @@ interface ResultadoProcessamento {
   pendencias?: number
 }
 
-export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSuccess }: Props) {
+export default function ModalAtualizarTodos({ rotulos, idsParaAtualizar, onClose, onSuccess }: Props) {
   const [resultados, setResultados] = useState<ResultadoProcessamento[]>(() =>
     idsParaAtualizar.map(id => ({ id, status: 'pendente' }))
   )
@@ -29,7 +30,8 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
 
   const concluidosCount = resultados.filter(r => r.status === 'sucesso').length
   const errosCount = resultados.filter(r => r.status === 'erro').length
-  const processadosCount = resultados.filter(r => r.status !== 'pendente' && r.status !== 'cancelado').length
+  const processadosCount = concluidosCount + errosCount
+  const revisar = resultados.filter(r=>r.pendencias).length
   const total = idsParaAtualizar.length
   const progresso = total === 0 ? 0 : Math.round((processadosCount / total) * 100)
 
@@ -65,6 +67,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
       novosResultados[i].status = 'processando'
       setResultados([...novosResultados])
 
+      const desde = new Date().toISOString()
       try {
         const id = novosResultados[i].id
         const dados = await importarOuAtualizarPregaoPorPncp(id)
@@ -80,6 +83,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
         novosResultados[i] = { id,status:'sucesso', resumo:log?.resumo,pendencias:log?.pendencias }
       } catch (err: unknown) {
         const e = err as Error
+        if (!abortRef.current) await registrarErroAtas(novosResultados[i].id,e.message,desde)
         novosResultados[i].status = 'erro'
         novosResultados[i].erro = e.message
       }
@@ -105,7 +109,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
 
   function handleClose() {
     if (emExecucao) cancelar()
-    if (concluidosCount > 0) onSuccess()
+    if (processadosCount > 0) onSuccess()
     onClose()
   }
 
@@ -175,7 +179,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
               {resultados.map((r) => (
                 <div key={r.id} className="flex items-start justify-between bg-surface-800/30 border border-surface-700/50 p-2.5 rounded-lg text-xs">
                   <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                    <span className="font-mono text-surface-200 truncate">{r.id}</span>
+                    <span className="font-mono text-surface-200 truncate" title={r.id}>{rotulos[r.id] || r.id}</span>
                     {r.resumo && <details className={r.pendencias ? 'text-amber-300' : 'text-surface-300'}>
                       <summary className="cursor-pointer">{r.resumo.split('\n')[0]} · {r.pendencias || 0} pendência(s)</summary>
                       <div className="whitespace-pre-line py-1">{r.resumo}</div>
@@ -215,7 +219,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
               <CheckCircle2 size={24} className="text-emerald-400 shrink-0" />
               <div>
                 <p className="text-sm font-semibold text-emerald-300">Atualização em Lote Concluída!</p>
-                <p className="text-xs text-surface-200 mt-0.5">Os dados do sistema foram sincronizados com o PNCP.</p>
+                <p className="text-xs text-surface-200 mt-0.5">{concluidosCount - revisar} sem pendências · {revisar} para revisar · {errosCount} com erro. Consulte a conferência de atas.</p>
               </div>
             </div>
           )}
@@ -244,7 +248,7 @@ export default function ModalAtualizarTodos({ idsParaAtualizar, onClose, onSucce
             </button>
           )}
 
-          {!emExecucao && !concluido && errosCount > 0 && processadosCount === total && (
+          {!emExecucao && errosCount > 0 && processadosCount === total && (
             <button onClick={iniciarAtualizacao} className="btn-secondary gap-2">
               <RefreshCw size={14} /> Tentar Erros Novamente
             </button>

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { X, Search, CheckCircle2, AlertCircle, Loader2, Download, RefreshCw, Info } from 'lucide-react'
 import { parsePncpId, importarOuAtualizarPregaoPorPncp } from '@/lib/comprasGovApi'
-import { upsertPregaoPncp } from '@/lib/upsertPregao'
+import { registrarErroAtas, upsertPregaoPncp } from '@/lib/upsertPregao'
 
 interface Props {
   onClose: () => void
@@ -53,6 +53,8 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
 
   async function handleImportar() {
     if (!idPncp.trim()) return
+    const desde=new Date().toISOString()
+    const registrar=async (msg:string)=>{ if (!abortRef.current) { await registrarErroAtas(idPncp.trim(),msg,desde); onSuccess() } }
     abortRef.current = false
     setErro(null)
     setResultado(null)
@@ -82,6 +84,7 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
       } catch (err: unknown) {
         clearTimeout(timerItens)
         const e = err as Error & { tipoErro?: string }
+        await registrar(e.message)
         setErro({ msg: e.message, tipo: e.tipoErro })
         setEtapa('erro')
         return
@@ -94,6 +97,7 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
       const { data, error: saveErr } = await upsertPregaoPncp(dados, () => abortRef.current)
 
       if (saveErr || !data) {
+        await registrar(saveErr ?? 'Erro ao gravar')
         setErro({ msg: saveErr ?? 'Erro desconhecido ao gravar no banco.', tipo: 'ERRO_BANCO' })
         setEtapa('erro')
         return
@@ -112,6 +116,7 @@ export default function ModalImportarPncp({ onClose, onSuccess }: Props) {
 
     } catch (err: unknown) {
       const e = err as Error & { tipoErro?: string }
+      await registrar(e.message)
       setErro({ msg: e.message ?? 'Erro inesperado.', tipo: e.tipoErro })
       setEtapa('erro')
     }

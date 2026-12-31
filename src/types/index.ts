@@ -36,7 +36,18 @@ export interface FornecedorConsolidado {
   pregoes: string[]
 }
 
+export interface AtaOficial { id:string; numero:string; inicio:string; fim:string }
+export interface RelatorioAtas {
+  em:string
+  conferidos:number
+  avisos:string[]
+  mudancas:string[]
+}
+
 export interface Pregao {
+  atas_pncp?: AtaOficial[]
+  relatorio_atas?: RelatorioAtas | null
+  erro_atas?: string | null
   id: string
   id_pncp_compra?: string
   numero_pregao: string
@@ -56,13 +67,14 @@ export interface Pregao {
 }
 
 export interface ItemPregao {
+  bloqueio_ata?: string | null
   id_pncp_ata?: string | null
   numero_ata?: string | null
   data_vigencia_inicial?: string | null
   data_vigencia_final?: string | null
   valor_original?: number | null
   data_reajuste?: string | null
-  historico_ata?: Array<{em:string; ate:string; valor:number; saldo:number; ata:string}>
+  historico_ata?: Array<{em:string; ate:string; valor:number; saldo:number; ata:string; fornecedor?:string; situacao?:string; novaSituacao?:string}>
   id: string
   pregao_id: string
   numero_item: number

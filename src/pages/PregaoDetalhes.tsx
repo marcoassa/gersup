@@ -1,3 +1,4 @@
+import RelatorioAtas from '@/components/pregoes/RelatorioAtas'
 import { resumoAtas, situacaoAta } from '@/lib/sincronizacaoAtas'
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
@@ -6,7 +7,7 @@ import { useQuery } from '@/hooks/useQuery'
 import { supabase } from '@/lib/supabase'
 import { getPregaoById, updatePregao, deletePregao, updateItemPregao, getProdutosPaginado, atualizarEmpenhoItemPregao } from '@/lib/api'
 import { importarOuAtualizarPregaoPorPncp } from '@/lib/comprasGovApi'
-import { upsertPregaoPncp } from '@/lib/upsertPregao'
+import { registrarErroAtas, upsertPregaoPncp } from '@/lib/upsertPregao'
 import { enrichPregao, enrichItem, formatCurrency, formatDate, formatPercent, cn, getSiTitulo, extrairTituloItem, extrairModeloMarcaRef } from '@/lib/utils'
 import { LoadingSpinner, ErrorCard } from '@/components/ui/States'
 import ItemDescTooltip, { ResumoTRTooltipContent } from '@/components/ui/ItemDescTooltip'
@@ -275,6 +276,7 @@ export default function PregaoDetalhes() {
 
   const handleAtualizarDaApi = async () => {
     if (!pregao?.id_pncp_compra) return
+    const desde=new Date().toISOString()
     setAtualizando(true)
     setResultadoAtualizacao(null)
     try {
@@ -284,6 +286,8 @@ export default function PregaoDetalhes() {
       setResultadoAtualizacao({ ok: !relatorio?.pendencias, msg: relatorio?.resumo || 'Pregão atualizado' })
       refetch()
     } catch (err) {
+      await registrarErroAtas(pregao.id_pncp_compra,(err as Error).message,desde)
+      refetch()
       setResultadoAtualizacao({ ok: false, msg: (err as Error).message || 'Erro ao atualizar' })
     } finally {
       setAtualizando(false)
@@ -509,6 +513,7 @@ export default function PregaoDetalhes() {
         </div>
       </div>
 
+      {pregao && <RelatorioAtas pregoes={[pregao]}/>}
       {resultadoAtualizacao && (
         <div role="status" className={cn('mb-3 flex items-start gap-2 rounded-lg border p-3 text-xs', resultadoAtualizacao.ok
           ? 'border-emerald-700/50 text-emerald-300' : 'border-amber-600/50 text-amber-300')}>
@@ -542,7 +547,7 @@ export default function PregaoDetalhes() {
 
       {grupos.length > 0 && <details className="card text-xs">
         <summary className="cursor-pointer font-medium text-surface-100">
-          Atas e fornecedores · {prazos.total} atas
+          Atas e fornecedores · {prazos.total} vinculadas de {pregao?.atas_pncp?.length || prazos.total} publicadas
           {prazos.proxima && <span className="ml-3 text-primary-300">Próximo vencimento em {formatDate(prazos.proxima)}</span>}
         </summary>
         <div className="mt-3 overflow-x-auto">
@@ -817,6 +822,8 @@ export default function PregaoDetalhes() {
                     {item.historico_ata?.map((h, k) => <div key={k} className="border-t border-surface-600 py-1">
                       <p>{formatDate(h.em)} • posição anterior</p>
                       <p>{h.ata} · {h.ate && formatDate(h.ate)}</p>
+                      {h.fornecedor && <p>{h.fornecedor}</p>}
+                      {h.novaSituacao && <p>{h.situacao} → {h.novaSituacao}</p>}
                       <p>{formatCurrency(Number(h.valor))} · saldo {h.saldo}</p>
                     </div>)}
                   </details>

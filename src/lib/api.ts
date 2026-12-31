@@ -317,7 +317,7 @@ export async function searchItensGlobais(query: string, incluirVencidos: boolean
       descricao_tr,
       cd_comp_master,
       pregao_id,
-      id_pncp_ata, numero_ata, data_vigencia_inicial, data_vigencia_final, status_pncp,
+      id_pncp_ata, numero_ata, bloqueio_ata, data_vigencia_inicial, data_vigencia_final, status_pncp,
       pregoes!inner (
         id,
         numero_pregao,
@@ -1200,7 +1200,7 @@ export async function criarPedidoCompra(
   if (idsPregão.length > 0) {
     const { data: itensPregao, error: erroAta } = await supabase
       .from('itens_pregao')
-      .select('id, fornecedor_nome, fornecedor_cnpj, id_pncp_ata, numero_ata, status_pncp, data_vigencia_inicial, data_vigencia_final, valor_unitario, saldo_empenho')
+      .select('id, fornecedor_nome, fornecedor_cnpj, id_pncp_ata, numero_ata, bloqueio_ata, status_pncp, data_vigencia_inicial, data_vigencia_final, valor_unitario, saldo_empenho')
       .in('id', idsPregão)
     if (erroAta || !itensPregao || itensPregao.length !== new Set(idsPregão).size || itensPregao.some(i => !podeComprar(i))) {
       return { data: null, error: erroAta?.message || 'Há item sem ata vigente, preço ou saldo. Atualize o carrinho.' }

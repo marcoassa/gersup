@@ -59,7 +59,7 @@ export function enrichPregao(pregao: Pregao): PregaoCard {
       .reduce((acc, i) => acc + (safeNum(i.quantidade_licitada) * safeNum(i.valor_unitario)), 0)
   }
   const valorEmpenhado = safeNum(pregao.valor_empenhado)
-  const atas = resumoAtas(itens)
+  const atas = resumoAtas(itens,undefined,pregao.atas_pncp)
   const prazo = atas.proxima ?? pregao.data_vencimento
   const saldoDisponivel = itens.length ? itens.filter(i => podeComprar(i))
     .reduce((s,i) => s + safeNum(i.saldo_empenho)*safeNum(i.valor_unitario),0) : valorTotal - valorEmpenhado

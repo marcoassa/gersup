@@ -62,6 +62,9 @@ export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: M
     const i = existentes.get(n)
     if (bloquear && i) bloqueios.push({numero_item:n,id:i.id,versao:i.updated_at,motivo})
   }
+  const incompleta = 'Consulta de atas incompleta. Tentar novamente.'
+  const semVinculo = 'Resultado homologado sem vínculo confirmado com uma ata. Conferir a publicação.'
+  const houveFalha = lotes.some(l=>l.erro)
   const mudancas = new Set<string>()
   const porId = new Map<string,ArpDTO>()
   const donos = new Map<string,Set<string>>()
@@ -131,7 +134,8 @@ export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: M
     // Após corrigir os demais itens, uma ata compartilhada indevidamente pode
     // ficar com um único CNPJ. Isso não confirma o último vínculo pendente.
     if (anterior?.bloqueio_ata && !valido && (!lista.length || (lista.length===1 && !lista[0].cnpj)) && !excluidos.has(n)) {
-      pendente(n,anterior.bloqueio_ata)
+      const falhaSuperada = anterior.bloqueio_ata===incompleta && !houveFalha
+      pendente(n,falhaSuperada ? semVinculo : anterior.bloqueio_ata)
       continue
     }
     const id = anterior?.id_pncp_ata
@@ -154,9 +158,9 @@ export function preparar(consulta: Consulta, atuais: ItemPregao[], vencedores: M
     if (!ata || (confirmada && ata!==confirmada && !dupla) || (id && !porId.has(id) && !dupla)) {
       pendente(n,lista.length>1 ? 'Mais de uma ata candidata. Conferir o vencedor.' :
         lista.length ? 'CNPJ ou identificação da ata diverge do cadastro.' :
-        lotes.some(l=>l.erro) ? 'Consulta de atas incompleta. Tentar novamente.' :
+        houveFalha ? incompleta :
         id && !porId.has(id) ? 'Ata anterior ausente ou cancelada no PNCP.' :
-        'Resultado homologado sem vínculo confirmado com uma ata. Conferir a publicação.')
+        semVinculo)
       // Na inclusão, um resultado homologado pode ser exibido para conferência,
       // mas não autoriza compra nem herda a vigência de outra ata.
       if (novo && vencedor && positivo(vencedor.valor) && positivo(vencedor.quantidade)) {

@@ -216,3 +216,15 @@ test('HTTP 429 aguarda a janela do Compras.gov e repete só a ata que faltou',as
   assert.deepEqual(esperas,[60000])
   assert.ok(dados.lotes.every(l=>!l.erro && l.itens.length===1))
 })
+
+test('consulta completa substitui aviso transitório sem liberar item sem ata',()=>{
+  const q=consulta()
+  const i={...cadastro(1,24),numero_ata:'',id_pncp_ata:''}
+  const falha=plano({...q,lotes:[{...q.lotes[0],erro:'HTTP 429'},q.lotes[1]]},[i])
+  assert.match(falha.bloqueios[0].motivo,/incompleta/)
+  const pendente={...i,bloqueio_ata:falha.bloqueios[0].motivo}
+  const repeticao=plano(q,[pendente])
+  assert.equal(repeticao.linhas.length,0)
+  assert.match(repeticao.bloqueios[0].motivo,/sem vínculo confirmado/)
+  assert.ok(!repeticao.avisos.some(a=>a.includes('incompleta')))
+})
